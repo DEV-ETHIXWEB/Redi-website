@@ -90,6 +90,16 @@ export default defineConfig({
         access: 'secret',
         optional: true,
       }),
+      // Signs the Site Selectors Guild member session cookie (see
+      // src/lib/guild-session.ts). Unset -> member login is switched off and
+      // the guild login page says so, rather than handing out sessions that
+      // anybody could forge. Generate with:
+      //   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+      GUILD_SESSION_SECRET: envField.string({
+        context: 'server',
+        access: 'secret',
+        optional: true,
+      }),
       // Pre-launch gate over the WHOLE site (see src/middleware.ts). Unset ->
       // no gate at all, so local dev and any environment that has not set it
       // behave exactly as before rather than locking everyone out. Set it on

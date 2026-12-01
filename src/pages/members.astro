@@ -4,8 +4,10 @@ export const prerender = false;
 import BaseLayout from '@/components/layout/BaseLayout.astro';
 import PageHero from '@/components/sections/PageHero.astro';
 import SitesBrowser from '@/components/sections/SitesBrowser.astro';
+import GuildDownloads from '@/components/sections/GuildDownloads.astro';
 import Icon from '@/components/ui/Icon.astro';
-import { SSG_PORTAL_PASSWORD } from 'astro:env/server';
+import { SSG_PORTAL_PASSWORD, GUILD_SESSION_SECRET } from 'astro:env/server';
+import { readGuildSession, GUILD_COOKIE_NAME } from '@/lib/guild-session';
 import { isRateLimited } from '@/lib/rate-limit';
 
 // The Site Selectors Guild's own LOIS org — a separate, members-only
@@ -73,8 +75,42 @@ if (gateEnabled && Astro.request.method === 'POST') {
   }
 }
 
-const unlocked =
-  !gateEnabled || Astro.cookies.get(COOKIE_NAME)?.value === (await sha256Hex(gatePassword ?? ''));
+/*
+  Who gets in.
+
+  A signed member session is the real answer now: an individual account that
+  an administrator approved (see /guild-login and
+  wordpress-plugins/redi-guild-access/). The shared password is kept beside it
+  so nobody who was given it is suddenly locked out mid-transition, and so the
+  client can turn member accounts on without a flag day.
+
+  The order matters. Once GUILD_SESSION_SECRET is set this page is no longer
+  open to everyone: a visitor needs either a session or the shared password.
+  Before member accounts existed an unset SSG_PORTAL_PASSWORD left the portal
+  public, which is how it has actually been running - the Guild-only map has
+  been reachable by anyone past the site gate. Setting either secret closes
+  that.
+*/
+const member = readGuildSession(
+  Astro.cookies.get(GUILD_COOKIE_NAME)?.value,
+  GUILD_SESSION_SECRET ?? '',
+);
+const memberLoginEnabled = Boolean(GUILD_SESSION_SECRET);
+const sharedPasswordOk =
+  gateEnabled && Astro.cookies.get(COOKIE_NAME)?.value === (await sha256Hex(gatePassword ?? ''));
+
+const unlocked = Boolean(member) || sharedPasswordOk || (!gateEnabled && !memberLoginEnabled);
+
+/*
+  Locked, and member accounts are switched on: send them to the login rather
+  than showing the shared-password box here. Two different ways in on one
+  screen is confusing, and the password is the legacy path, not the one to
+  advertise. The box below still renders for the case where only the shared
+  password is configured.
+*/
+if (!unlocked && memberLoginEnabled) {
+  return Astro.redirect('/guild-login');
+}
 ---
 
 <BaseLayout
@@ -90,7 +126,10 @@ const unlocked =
   />
   {
     unlocked ? (
-      <SitesBrowser organizationId={SSG_ORGANIZATION_ID} />
+      <>
+        <SitesBrowser organizationId={SSG_ORGANIZATION_ID} />
+        <GuildDownloads />
+      </>
     ) : (
       <section class="bg-steel-100 py-16 md:py-20">
         <div class="container-page">

@@ -2,32 +2,86 @@
   "siteName": "REDI Sites",
   "tagline": "Readiness Evaluation for Development and Investment",
   "logo": {
-    "light": { "url": "/images/logos/redi-light.png", "alt": "REDI Sites" },
-    "dark": { "url": "/images/logos/redi-dark.png", "alt": "REDI Sites" },
-    "mark": { "url": "/images/logos/redi-stacked.png", "alt": "REDI Sites" }
+    "light": {
+      "url": "/images/logos/redi-light.png",
+      "alt": "REDI Sites"
+    },
+    "dark": {
+      "url": "/images/logos/redi-dark.png",
+      "alt": "REDI Sites"
+    },
+    "mark": {
+      "url": "/images/logos/redi-stacked.png",
+      "alt": "REDI Sites"
+    }
   },
   "primaryNav": [
-    { "label": "Home", "href": "/" },
-    { "label": "About Us", "href": "/about" },
-    { "label": "Approach", "href": "/approach" },
-    { "label": "Sites", "href": "/sites" },
-    { "label": "Latest", "href": "/updates" },
-    { "label": "Contact", "href": "/contact" }
+    {
+      "label": "Home",
+      "href": "/"
+    },
+    {
+      "label": "About Us",
+      "href": "/about"
+    },
+    {
+      "label": "Approach",
+      "href": "/approach"
+    },
+    {
+      "label": "Sites",
+      "href": "/sites"
+    },
+    {
+      "label": "Latest",
+      "href": "/updates"
+    },
+    {
+      "label": "Contact",
+      "href": "/contact"
+    }
   ],
   "ctaNav": {
-    "signIn": { "label": "Sign In", "href": "/sign-in" },
-    "register": { "label": "Register", "href": "/register" }
+    "signIn": {
+      "label": "Guild Login",
+      "href": "/guild-login"
+    },
+    "register": {
+      "label": "Register",
+      "href": "/register"
+    }
   },
   "footer": {
     "blurb": "Consistency. Credibility. Visibility.",
     "sitemap": [
-      { "label": "Home", "href": "/" },
-      { "label": "About Us", "href": "/about" },
-      { "label": "REDI Scores", "href": "/approach" },
-      { "label": "Updates", "href": "/updates" },
-      { "label": "Listings", "href": "/sites" },
-      { "label": "Contact", "href": "/contact" },
-      { "label": "Terms & Conditions", "href": "/legal" }
+      {
+        "label": "Home",
+        "href": "/"
+      },
+      {
+        "label": "About Us",
+        "href": "/about"
+      },
+      {
+        "label": "REDI Scores",
+        "href": "/approach"
+      },
+      {
+        "label": "Updates",
+        "href": "/updates"
+      },
+      {
+        "label": "Listings",
+        "href": "/sites"
+      },
+      {
+        "label": "Contact",
+        "href": "/contact"
+      },
+      {
+        "label": "Terms & Conditions",
+        "href": "/legal"
+      }
     ],
     "contact": {
       "email": "info@redisites.com",
@@ -39,9 +93,21 @@
     "copyright": "© {year} Site Selectors Guild. All rights reserved."
   },
   "stats": [
-    { "value": "$2.5B+", "label": "Total Investment Value" },
-    { "value": "150+", "label": "Properties Developed" },
-    { "value": "45", "label": "Markets Nationwide" },
-    { "value": "95%", "label": "Investor Satisfaction" }
+    {
+      "value": "$2.5B+",
+      "label": "Total Investment Value"
+    },
+    {
+      "value": "150+",
+      "label": "Properties Developed"
+    },
+    {
+      "value": "45",
+      "label": "Markets Nationwide"
+    },
+    {
+      "value": "95%",
+      "label": "Investor Satisfaction"
+    }
   ]
 }

@@ -1,0 +1,261 @@
+---
+import BaseLayout from '@/components/layout/BaseLayout.astro';
+import PageHero from '@/components/sections/PageHero.astro';
+import Icon from '@/components/ui/Icon.astro';
+import { GUILD_SESSION_SECRET } from 'astro:env/server';
+import { createGuildSession, GUILD_COOKIE_NAME, GUILD_SESSION_MAX_AGE } from '@/lib/guild-session';
+import { authenticateGuildMember, requestGuildAccess } from '@/lib/guild-api';
+import { isRateLimited } from '@/lib/rate-limit';
+
+export const prerender = false;
+
+/**
+ * Sign-in for Site Selectors Guild members, and the place to ask for access.
+ *
+ * Deliberately separate from /register, which is for site owners putting a
+ * property through the designation programme. These are two unrelated
+ * audiences and the client was explicit that requesting Guild access must not
+ * drop someone into the property registration flow.
+ *
+ * No account exists on this site. WordPress holds the members, checks the
+ * password and emails the set-password link; all that is kept here is a
+ * signed cookie saying the check already passed. See
+ * wordpress-plugins/redi-guild-access/ and src/lib/guild-session.ts.
+ *
+ * With GUILD_SESSION_SECRET unset the form is switched off and says so,
+ * rather than issuing sessions signed with nothing that anybody could forge.
+ */
+
+const secret = GUILD_SESSION_SECRET;
+const loginEnabled = Boolean(secret);
+
+let loginError: string | null = null;
+let requestError: string | null = null;
+let requestSent = false;
+/** Keeps the disclosure open after a failed request, so the error is visible. */
+let showRequestForm = Astro.url.searchParams.get('request') === '1';
+
+if (loginEnabled && Astro.request.method === 'POST') {
+  // CSRF: a cross-site form POST always carries an Origin a browser sets and
+  // an attacker's page cannot forge. Same reasoning as /members.
+  const origin = Astro.request.headers.get('origin');
+  const crossOrigin = origin !== null && origin !== Astro.url.origin;
+  const limited = isRateLimited(Astro.clientAddress ?? 'unknown');
+
+  if (crossOrigin || limited) {
+    const message = crossOrigin
+      ? 'Request could not be verified. Please try again.'
+      : 'Too many attempts. Please wait a minute and try again.';
+    loginError = message;
+    requestError = message;
+    showRequestForm = true;
+  } else {
+    const form = await Astro.request.formData();
+    const intent = String(form.get('intent') ?? 'login');
+
+    if (intent === 'request') {
+      showRequestForm = true;
+      const name = String(form.get('name') ?? '').trim();
+      const email = String(form.get('email') ?? '').trim();
+
+      if (!name || !email) {
+        requestError = 'Please enter your name and email address.';
+      } else {
+        const result = await requestGuildAccess(name, email);
+        if (result.ok) {
+          requestSent = true;
+          showRequestForm = false;
+        } else {
+          requestError = result.message;
+        }
+      }
+    } else {
+      const email = String(form.get('email') ?? '').trim();
+      const password = String(form.get('password') ?? '');
+      const result = await authenticateGuildMember(email, password);
+
+      if (result.ok) {
+        Astro.cookies.set(
+          GUILD_COOKIE_NAME,
+          createGuildSession({ email: result.data.email, name: result.data.name }, secret!),
+          {
+            path: '/',
+            httpOnly: true,
+            secure: import.meta.env.PROD,
+            sameSite: 'lax',
+            maxAge: GUILD_SESSION_MAX_AGE,
+          },
+        );
+        return Astro.redirect('/members');
+      }
+      loginError = result.message;
+    }
+  }
+}
+---
+
+<BaseLayout
+  title="Guild Login - REDI Sites"
+  description="Sign in to the Site Selectors Guild member portal."
+  noindex
+  preloadImages={['/images/hero/home-hero-bg.webp']}
+>
+  <PageHero
+    kicker="Site Selectors Guild"
+    heading="Guild Login"
+    backgroundImage="/images/hero/home-hero-bg.webp"
+  />
+
+  <section class="bg-steel-100 py-16 md:py-20">
+    <div class="container-page">
+      <div class="shadow-card mx-auto max-w-[460px] rounded-2xl bg-white p-8 sm:p-10">
+        <div class="bg-navy-950 mx-auto flex size-12 items-center justify-center rounded-full">
+          <Icon name="lock" size={22} class="text-cyan-400" />
+        </div>
+        <h2
+          class="font-heading text-navy-950 mt-5 text-center text-2xl font-bold tracking-tight uppercase"
+        >
+          Guild Members
+        </h2>
+        <p class="text-ink-600 mt-2 text-center text-sm leading-relaxed">
+          Sign in with the email address your Guild access was approved for.
+        </p>
+
+        {
+          !loginEnabled && (
+            <p class="mt-6 rounded-lg bg-amber-50 p-4 text-sm text-amber-900" role="status">
+              Member sign-in is not switched on for this environment yet.
+            </p>
+          )
+        }
+
+        {
+          loginEnabled && (
+            <>
+              {/* data-astro-reload: the POST sets an httpOnly cookie and
+                  redirects, both of which need a real navigation rather than
+                  the ClientRouter's fetch. Same as /members. */}
+              <form method="POST" class="mt-6 space-y-4" data-astro-reload>
+                <input type="hidden" name="intent" value="login" />
+                <div>
+                  <label
+                    for="guild-email"
+                    class="font-heading text-ink-700 mb-1.5 block text-xs font-semibold tracking-wide uppercase"
+                  >
+                    Email
+                  </label>
+                  <input
+                    id="guild-email"
+                    name="email"
+                    type="email"
+                    autocomplete="email"
+                    required
+                    class="border-steel-300 w-full rounded-lg border bg-white px-4 py-2.5 text-base outline-none focus:border-cyan-500 focus:ring-[3px] focus:ring-cyan-400/30"
+                  />
+                </div>
+                <div>
+                  <label
+                    for="guild-password"
+                    class="font-heading text-ink-700 mb-1.5 block text-xs font-semibold tracking-wide uppercase"
+                  >
+                    Password
+                  </label>
+                  <input
+                    id="guild-password"
+                    name="password"
+                    type="password"
+                    autocomplete="current-password"
+                    required
+                    class="border-steel-300 w-full rounded-lg border bg-white px-4 py-2.5 text-base outline-none focus:border-cyan-500 focus:ring-[3px] focus:ring-cyan-400/30"
+                  />
+                </div>
+                {loginError && (
+                  <p class="text-sm font-medium text-red-600" role="alert">
+                    {loginError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  class="bg-navy-950 font-heading hover:bg-navy-900 w-full rounded-md px-6 py-3 text-sm font-semibold tracking-wide text-white uppercase transition-colors"
+                >
+                  Sign In
+                </button>
+              </form>
+
+              <hr class="border-steel-200 my-7" />
+
+              {requestSent ? (
+                <p
+                  class="rounded-lg bg-green-50 p-4 text-sm leading-relaxed text-green-900"
+                  role="status"
+                >
+                  Thank you. Your request has been sent to the REDI Sites team. Once it is approved
+                  you will receive an email with a link to set your password.
+                </p>
+              ) : (
+                /* A disclosure rather than a link to /register: the client
+                   asked that requesting access opens a form here and does not
+                   send people into the property registration flow. <details>
+                   needs no JavaScript and is keyboard accessible. */
+                <details open={showRequestForm} class="group">
+                  <summary class="font-heading text-navy-950 cursor-pointer list-none text-center text-sm font-semibold tracking-wide uppercase hover:text-cyan-600">
+                    Not a member yet? Request access
+                  </summary>
+                  <form method="POST" class="mt-5 space-y-4" data-astro-reload>
+                    <input type="hidden" name="intent" value="request" />
+                    <div>
+                      <label
+                        for="guild-request-name"
+                        class="font-heading text-ink-700 mb-1.5 block text-xs font-semibold tracking-wide uppercase"
+                      >
+                        Full Name
+                      </label>
+                      <input
+                        id="guild-request-name"
+                        name="name"
+                        type="text"
+                        autocomplete="name"
+                        required
+                        class="border-steel-300 w-full rounded-lg border bg-white px-4 py-2.5 text-base outline-none focus:border-cyan-500 focus:ring-[3px] focus:ring-cyan-400/30"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        for="guild-request-email"
+                        class="font-heading text-ink-700 mb-1.5 block text-xs font-semibold tracking-wide uppercase"
+                      >
+                        Email
+                      </label>
+                      <input
+                        id="guild-request-email"
+                        name="email"
+                        type="email"
+                        autocomplete="email"
+                        required
+                        class="border-steel-300 w-full rounded-lg border bg-white px-4 py-2.5 text-base outline-none focus:border-cyan-500 focus:ring-[3px] focus:ring-cyan-400/30"
+                      />
+                    </div>
+                    {requestError && (
+                      <p class="text-sm font-medium text-red-600" role="alert">
+                        {requestError}
+                      </p>
+                    )}
+                    <button
+                      type="submit"
+                      class="border-navy-950 text-navy-950 font-heading hover:bg-navy-950 w-full rounded-md border-2 px-6 py-3 text-sm font-semibold tracking-wide uppercase transition-colors hover:text-white"
+                    >
+                      Request Access
+                    </button>
+                    <p class="text-ink-500 text-center text-xs leading-relaxed">
+                      Requests are reviewed by the REDI Sites team before access is granted.
+                    </p>
+                  </form>
+                </details>
+              )}
+            </>
+          )
+        }
+      </div>
+    </div>
+  </section>
+</BaseLayout>

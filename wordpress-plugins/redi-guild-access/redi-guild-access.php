@@ -1,0 +1,345 @@
+<?php
+/**
+ * Plugin Name:       REDI Guild Access
+ * Description:       Member accounts for the Site Selectors Guild portal. Visitors request access, an administrator approves them from Users, and WordPress emails them a link to set their password. Serves the two endpoints the website uses to register and sign people in.
+ * Version:           1.0.0
+ * Author:            Ethixweb
+ * Requires at least: 6.0
+ * Requires PHP:      7.4
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Why accounts live here
+ * ----------------------
+ * The website has no database. WordPress already has users, roles, password
+ * hashing, password-reset email and an admin screen to manage people, and the
+ * client already pays for it. Building any of that again on the site would
+ * cost more and be worse.
+ *
+ * The two roles
+ * -------------
+ * `guild_pending`  someone who asked for access. Has no capabilities at all
+ *                  and is refused by the login endpoint below, so an
+ *                  unapproved request cannot be used to sign in.
+ * `guild_member`   approved. Still has no wp-admin capabilities - these are
+ *                  website visitors, not WordPress editors. The role exists
+ *                  purely as the flag the login endpoint checks.
+ *
+ * Neither role can edit anything in WordPress. Approving somebody gives them
+ * the members-only map on the website and nothing else.
+ */
+
+const REDI_GUILD_PENDING = 'guild_pending';
+const REDI_GUILD_MEMBER  = 'guild_member';
+
+/** Both roles are capability-free on purpose. See the note above. */
+function redi_guild_register_roles() {
+	add_role( REDI_GUILD_PENDING, 'Guild Member (pending)', array() );
+	add_role( REDI_GUILD_MEMBER, 'Guild Member', array() );
+}
+register_activation_hook( __FILE__, 'redi_guild_register_roles' );
+
+// Roles are stored in the database once, but re-adding is a no-op, so this
+// also repairs an install where the roles were removed by hand.
+add_action( 'init', 'redi_guild_register_roles' );
+
+/* -------------------------------------------------------------------------
+ * Rate limiting
+ * ---------------------------------------------------------------------- */
+
+/**
+ * Counts attempts per IP in a transient.
+ *
+ * The login endpoint is a password-guessing target the moment it exists, and
+ * the request-access endpoint is a spam target. Both are public by necessity,
+ * so both are capped. Transients are used rather than a table because they
+ * expire on their own and this does not need to survive a cache flush.
+ *
+ * Returns true when the caller is over the limit.
+ */
+function redi_guild_rate_limited( $bucket, $limit, $window ) {
+	$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
+	$key = 'redi_guild_' . $bucket . '_' . md5( $ip );
+
+	$hits = (int) get_transient( $key );
+	if ( $hits >= $limit ) {
+		return true;
+	}
+	set_transient( $key, $hits + 1, $window );
+	return false;
+}
+
+/* -------------------------------------------------------------------------
+ * The two endpoints the website calls
+ * ---------------------------------------------------------------------- */
+
+add_action(
+	'rest_api_init',
+	function () {
+
+		/**
+		 * Someone asks for access.
+		 *
+		 * Always answers the same way whether or not the address is already
+		 * registered. Telling an anonymous caller "that email already exists"
+		 * turns this into a way to test which addresses have accounts, and the
+		 * person filling the form gains nothing from knowing.
+		 */
+		register_rest_route(
+			'ethixweb/v1',
+			'/guild/request-access',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => '__return_true',
+				'args'                => array(
+					'name'  => array( 'required' => true ),
+					'email' => array( 'required' => true ),
+				),
+				'callback'            => function ( WP_REST_Request $request ) {
+					if ( redi_guild_rate_limited( 'request', 5, HOUR_IN_SECONDS ) ) {
+						return new WP_Error( 'redi_guild_rate', 'Too many requests. Please try again later.', array( 'status' => 429 ) );
+					}
+
+					$name  = sanitize_text_field( (string) $request->get_param( 'name' ) );
+					$email = sanitize_email( (string) $request->get_param( 'email' ) );
+
+					if ( '' === $name || ! is_email( $email ) ) {
+						return new WP_Error( 'redi_guild_invalid', 'Please enter your name and a valid email address.', array( 'status' => 400 ) );
+					}
+
+					// Already known: say nothing either way.
+					if ( email_exists( $email ) ) {
+						return rest_ensure_response( array( 'ok' => true ) );
+					}
+
+					$user_id = wp_insert_user(
+						array(
+							'user_login'   => $email,
+							'user_email'   => $email,
+							'display_name' => $name,
+							'first_name'   => $name,
+							// A long random password nobody is told. The account
+							// cannot be used until an administrator approves it,
+							// and the member sets their own password from the
+							// email WordPress sends at that point.
+							'user_pass'    => wp_generate_password( 32, true, true ),
+							'role'         => REDI_GUILD_PENDING,
+						)
+					);
+
+					if ( is_wp_error( $user_id ) ) {
+						return new WP_Error( 'redi_guild_failed', 'Could not submit your request. Please try again.', array( 'status' => 500 ) );
+					}
+
+					update_user_meta( $user_id, 'redi_guild_requested_at', current_time( 'mysql' ) );
+					redi_guild_notify_admin( $name, $email );
+
+					return rest_ensure_response( array( 'ok' => true ) );
+				},
+			)
+		);
+
+		/**
+		 * A member signs in.
+		 *
+		 * `wp_authenticate` does the password check, so hashing and WordPress's
+		 * own login protections apply. Only an approved `guild_member` is
+		 * accepted: a pending account, an administrator, or any other WordPress
+		 * user is refused, so this endpoint cannot be used to test or use
+		 * wp-admin credentials.
+		 *
+		 * Every failure returns the same message. Distinguishing "no such user"
+		 * from "wrong password" tells an attacker which addresses are real.
+		 */
+		register_rest_route(
+			'ethixweb/v1',
+			'/guild/login',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => '__return_true',
+				'args'                => array(
+					'email'    => array( 'required' => true ),
+					'password' => array( 'required' => true ),
+				),
+				'callback'            => function ( WP_REST_Request $request ) {
+					if ( redi_guild_rate_limited( 'login', 10, 15 * MINUTE_IN_SECONDS ) ) {
+						return new WP_Error( 'redi_guild_rate', 'Too many attempts. Please try again later.', array( 'status' => 429 ) );
+					}
+
+					$email    = sanitize_email( (string) $request->get_param( 'email' ) );
+					$password = (string) $request->get_param( 'password' );
+					$failure  = new WP_Error( 'redi_guild_denied', 'Those details did not match an approved member account.', array( 'status' => 401 ) );
+
+					if ( ! is_email( $email ) || '' === $password ) {
+						return $failure;
+					}
+
+					$user = wp_authenticate( $email, $password );
+					if ( is_wp_error( $user ) ) {
+						return $failure;
+					}
+					if ( ! in_array( REDI_GUILD_MEMBER, (array) $user->roles, true ) ) {
+						return $failure;
+					}
+
+					return rest_ensure_response(
+						array(
+							'ok'    => true,
+							'email' => $user->user_email,
+							'name'  => $user->display_name,
+						)
+					);
+				},
+			)
+		);
+	}
+);
+
+/** Tells the site administrator somebody is waiting, so approvals are not missed. */
+function redi_guild_notify_admin( $name, $email ) {
+	$to      = get_option( 'admin_email' );
+	$subject = 'REDI Sites: someone has requested Guild portal access';
+	$body    = sprintf(
+		"%s (%s) has requested access to the Site Selectors Guild portal.\n\nApprove or remove them here:\n%s\n",
+		$name,
+		$email,
+		admin_url( 'users.php?role=' . REDI_GUILD_PENDING )
+	);
+	wp_mail( $to, $subject, $body );
+}
+
+/* -------------------------------------------------------------------------
+ * Approving somebody
+ * ---------------------------------------------------------------------- */
+
+/**
+ * Approve and Remove links on the Users screen.
+ *
+ * Deliberately not a settings page of its own. Approvals live where the
+ * client already manages people, the pending list is one click from the
+ * admin menu, and nothing new has to be learned. Filter the Users screen by
+ * "Guild Member (pending)" to see who is waiting.
+ */
+add_filter(
+	'user_row_actions',
+	function ( $actions, $user ) {
+		if ( ! current_user_can( 'promote_users' ) ) {
+			return $actions;
+		}
+		if ( in_array( REDI_GUILD_PENDING, (array) $user->roles, true ) ) {
+			$approve = wp_nonce_url(
+				admin_url( 'users.php?redi_guild_action=approve&user=' . $user->ID ),
+				'redi_guild_approve_' . $user->ID
+			);
+			$actions['redi_guild_approve'] = '<a href="' . esc_url( $approve ) . '" style="color:#0a7c2f;font-weight:600;">Approve Guild access</a>';
+		}
+		if ( in_array( REDI_GUILD_MEMBER, (array) $user->roles, true ) ) {
+			$revoke = wp_nonce_url(
+				admin_url( 'users.php?redi_guild_action=revoke&user=' . $user->ID ),
+				'redi_guild_revoke_' . $user->ID
+			);
+			$actions['redi_guild_revoke'] = '<a href="' . esc_url( $revoke ) . '" style="color:#b32d2e;">Revoke Guild access</a>';
+		}
+		return $actions;
+	},
+	10,
+	2
+);
+
+/**
+ * Carries out an approval or a revocation.
+ *
+ * Capability and nonce are both checked: the capability stops a logged-in
+ * subscriber approving people, and the nonce stops somebody being tricked
+ * into approving an account by following a link.
+ */
+add_action(
+	'admin_init',
+	function () {
+		if ( ! isset( $_GET['redi_guild_action'], $_GET['user'] ) ) {
+			return;
+		}
+		$action  = sanitize_key( wp_unslash( $_GET['redi_guild_action'] ) );
+		$user_id = absint( $_GET['user'] );
+		if ( ! in_array( $action, array( 'approve', 'revoke' ), true ) || ! $user_id ) {
+			return;
+		}
+		if ( ! current_user_can( 'promote_users' ) ) {
+			wp_die( esc_html__( 'You are not allowed to change Guild access.' ) );
+		}
+		check_admin_referer( 'redi_guild_' . $action . '_' . $user_id );
+
+		$user = get_userdata( $user_id );
+		if ( ! $user ) {
+			return;
+		}
+
+		if ( 'approve' === $action ) {
+			$user->set_role( REDI_GUILD_MEMBER );
+			update_user_meta( $user_id, 'redi_guild_approved_at', current_time( 'mysql' ) );
+			// WordPress's own "set your password" email. No mail service to buy,
+			// and the link it sends is single-use and expiring, so we never
+			// create or transmit a password ourselves.
+			wp_send_new_user_notifications( $user_id, 'user' );
+			$notice = 'approved';
+		} else {
+			$user->set_role( REDI_GUILD_PENDING );
+			$notice = 'revoked';
+		}
+
+		wp_safe_redirect( admin_url( 'users.php?redi_guild_notice=' . $notice ) );
+		exit;
+	}
+);
+
+/** Confirms what happened, so an approval is never a silent click. */
+add_action(
+	'admin_notices',
+	function () {
+		if ( empty( $_GET['redi_guild_notice'] ) ) {
+			return;
+		}
+		$notice = sanitize_key( wp_unslash( $_GET['redi_guild_notice'] ) );
+		$text   = 'approved' === $notice
+			? 'Guild access approved. They have been emailed a link to set their password.'
+			: 'Guild access revoked. They can no longer sign in to the member portal.';
+		printf(
+			'<div class="notice notice-%s is-dismissible"><p>%s</p></div>',
+			'approved' === $notice ? 'success' : 'warning',
+			esc_html( $text )
+		);
+	}
+);
+
+/** A "Guild access" column so the Users screen shows status at a glance. */
+add_filter(
+	'manage_users_columns',
+	function ( $columns ) {
+		$columns['redi_guild'] = 'Guild access';
+		return $columns;
+	}
+);
+add_filter(
+	'manage_users_custom_column',
+	function ( $value, $column, $user_id ) {
+		if ( 'redi_guild' !== $column ) {
+			return $value;
+		}
+		$roles = (array) get_userdata( $user_id )->roles;
+		if ( in_array( REDI_GUILD_MEMBER, $roles, true ) ) {
+			return '<span style="color:#0a7c2f;font-weight:600;">Approved</span>';
+		}
+		if ( in_array( REDI_GUILD_PENDING, $roles, true ) ) {
+			$since = get_user_meta( $user_id, 'redi_guild_requested_at', true );
+			return '<span style="color:#b26200;font-weight:600;">Awaiting approval</span>'
+				. ( $since ? '<br><span style="color:#666;">' . esc_html( $since ) . '</span>' : '' );
+		}
+		return '—';
+	},
+	10,
+	3
+);

@@ -442,7 +442,7 @@ Available for sale or lease' ),
 				array( 'name' => 'sitesettings_primarynav_3_label', 'path' => 'primaryNav[3].label', 'type' => 'text', 'label' => 'Primary Nav 4 / Label', 'default' => 'Sites' ),
 				array( 'name' => 'sitesettings_primarynav_4_label', 'path' => 'primaryNav[4].label', 'type' => 'text', 'label' => 'Primary Nav 5 / Label', 'default' => 'Latest' ),
 				array( 'name' => 'sitesettings_primarynav_5_label', 'path' => 'primaryNav[5].label', 'type' => 'text', 'label' => 'Primary Nav 6 / Label', 'default' => 'Contact' ),
-				array( 'name' => 'sitesettings_ctanav_signin_label', 'path' => 'ctaNav.signIn.label', 'type' => 'text', 'label' => 'CTA Nav / Sign in / Label', 'default' => 'Sign In' ),
+				array( 'name' => 'sitesettings_ctanav_signin_label', 'path' => 'ctaNav.signIn.label', 'type' => 'text', 'label' => 'CTA Nav / Sign in / Label', 'default' => 'Guild Login' ),
 				array( 'name' => 'sitesettings_ctanav_register_label', 'path' => 'ctaNav.register.label', 'type' => 'text', 'label' => 'CTA Nav / Register / Label', 'default' => 'Register' ),
 				array( 'name' => 'sitesettings_footer_blurb', 'path' => 'footer.blurb', 'type' => 'text', 'label' => 'Footer / Blurb', 'default' => 'Consistency. Credibility. Visibility.' ),
 				array( 'name' => 'sitesettings_footer_sitemap_0_label', 'path' => 'footer.sitemap[0].label', 'type' => 'text', 'label' => 'Footer / Sitemap 1 / Label', 'default' => 'Home' ),
@@ -470,7 +470,7 @@ const REDI_PAGES_VERSION_OPTION = 'redi_page_editor_version';
  * be missed is a regenerated plugin that adds a page. A hand-maintained
  * version number would be forgotten exactly then.
  */
-const REDI_PAGES_VERSION        = '2.0.1+fbabeabc';
+const REDI_PAGES_VERSION        = '2.0.1+d4e6e18e';
 
 /* -------------------------------------------------------------------------
  * 1. The pages
