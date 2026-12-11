@@ -65,7 +65,7 @@ function withRepoDetails(members: TeamMember[]): TeamMember[] {
 }
 
 export async function getTeamMembers(): Promise<TeamMember[]> {
-  const remote = await wpFetch<TeamMember[]>('/wp-json/wp/v2/team_member?_embed');
+  const remote = await wpFetch<TeamMember[]>('/wp-json/wp/v2/team_member?_embed&per_page=100');
   const members = normalize.list(remote, seed as TeamMember[], normalize.teamMember);
   return [...withRepoDetails(members)].sort((a, b) => a.order - b.order);
 }

@@ -3,7 +3,7 @@ import Icon from '@/components/ui/Icon.astro';
 import { MAP_PROVIDER_NAME, MAP_PROVIDER_URL, EMBED_ORIGIN } from '@/lib/map-provider';
 
 /**
- * Real certified-sites search, embedded in a premium REDI-styled
+ * Real designated-sites search, embedded in a premium REDI-styled
  * frame. Height grows per breakpoint instead of the vendor's suggested
  * 100vh/position:fixed snippet, so the widget stays inside normal page flow
  * (nav/footer/CTA banner below all still render) — see LOCATIONONE_SRC for
@@ -20,14 +20,21 @@ import { MAP_PROVIDER_NAME, MAP_PROVIDER_URL, EMBED_ORIGIN } from '@/lib/map-pro
  */
 export interface Props {
   organizationId?: string;
+  /**
+   * Accessible name for the section and the map frame. Says "designated",
+   * not "certified": the client's terminology guide lists certified among the
+   * terms to avoid, since REDI Sites designates sites and does not certify them.
+   */
+  label?: string;
 }
 
-const { organizationId = '61253e933cccb456e7e98c2d' } = Astro.props;
+const { organizationId = '61253e933cccb456e7e98c2d', label = 'Designated sites search' } =
+  Astro.props;
 const LOCATIONONE_SRC = `${EMBED_ORIGIN}/sites?organization=${organizationId}`;
 ---
 
-<section class="bg-steel-100 py-12 sm:py-16 md:py-20" aria-label="Certified sites search">
-  <h2 class="sr-only">Certified sites search</h2>
+<section class="bg-steel-100 py-12 sm:py-16 md:py-20" aria-label={label}>
+  <h2 class="sr-only">{label}</h2>
   <div class="container-page">
     <div
       class="shadow-card reveal relative overflow-hidden rounded-xl bg-white"
@@ -72,7 +79,7 @@ const LOCATIONONE_SRC = `${EMBED_ORIGIN}/sites?organization=${organizationId}`;
       </button>
       <iframe
         src={LOCATIONONE_SRC}
-        title="Certified sites search"
+        title={label}
         loading="lazy"
         class="relative block h-[680px] w-full border-0 sm:h-[760px] md:h-[860px] lg:h-[75vh] lg:min-h-[820px] xl:h-[80vh] xl:min-h-[900px]"
         data-locationone-frame

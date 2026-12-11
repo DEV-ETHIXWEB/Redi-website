@@ -2,8 +2,13 @@
 import BaseLayout from '@/components/layout/BaseLayout.astro';
 import PageHero from '@/components/sections/PageHero.astro';
 import Icon from '@/components/ui/Icon.astro';
-import { GUILD_SESSION_SECRET } from 'astro:env/server';
-import { createGuildSession, GUILD_COOKIE_NAME, GUILD_SESSION_MAX_AGE } from '@/lib/guild-session';
+import { GUILD_SESSION_SECRET, WORDPRESS_API_URL } from 'astro:env/server';
+import {
+  createGuildSession,
+  readGuildSession,
+  GUILD_COOKIE_NAME,
+  GUILD_SESSION_MAX_AGE,
+} from '@/lib/guild-session';
 import { authenticateGuildMember, requestGuildAccess } from '@/lib/guild-api';
 import { isRateLimited } from '@/lib/rate-limit';
 
@@ -28,6 +33,30 @@ export const prerender = false;
 
 const secret = GUILD_SESSION_SECRET;
 const loginEnabled = Boolean(secret);
+
+// Already signed in: straight to the hub rather than a login form they do not
+// need. The hub is the page the brief calls 'Site Selectors Guild'.
+if (
+  loginEnabled &&
+  Astro.request.method === 'GET' &&
+  readGuildSession(Astro.cookies.get(GUILD_COOKIE_NAME)?.value, secret!)
+) {
+  return Astro.redirect('/site-selectors-guild');
+}
+
+const signedOut = Astro.url.searchParams.get('signed-out') === '1';
+// Set by the REDI Guild Access plugin after a member saves their password.
+const passwordSet = Astro.url.searchParams.get('password-set') === '1';
+
+/*
+  Forgotten passwords are WordPress's own reset email, the same mechanism that
+  sent the member their first set-password link, so there is nothing to build
+  or store here. The REDI Guild Access plugin sends a member back to this page
+  once the new password is saved.
+*/
+const lostPasswordUrl = WORDPRESS_API_URL
+  ? `${WORDPRESS_API_URL.replace(/\/+$/, '')}/wp-login.php?action=lostpassword`
+  : null;
 
 let loginError: string | null = null;
 let requestError: string | null = null;
@@ -86,7 +115,7 @@ if (loginEnabled && Astro.request.method === 'POST') {
             maxAge: GUILD_SESSION_MAX_AGE,
           },
         );
-        return Astro.redirect('/members');
+        return Astro.redirect('/site-selectors-guild');
       }
       loginError = result.message;
     }
@@ -120,6 +149,16 @@ if (loginEnabled && Astro.request.method === 'POST') {
         <p class="text-ink-600 mt-2 text-center text-sm leading-relaxed">
           Sign in with the email address your Guild access was approved for.
         </p>
+
+        {
+          (signedOut || passwordSet) && (
+            <p class="mt-6 rounded-lg bg-green-50 p-4 text-sm text-green-900" role="status">
+              {passwordSet
+                ? 'Your password is saved. Sign in below to open the member portal.'
+                : 'You have been signed out.'}
+            </p>
+          )
+        }
 
         {
           !loginEnabled && (
@@ -169,6 +208,16 @@ if (loginEnabled && Astro.request.method === 'POST') {
                     class="border-steel-300 w-full rounded-lg border bg-white px-4 py-2.5 text-base outline-none focus:border-cyan-500 focus:ring-[3px] focus:ring-cyan-400/30"
                   />
                 </div>
+                {lostPasswordUrl && (
+                  <p class="-mt-1 text-right text-xs">
+                    <a
+                      href={lostPasswordUrl}
+                      class="text-ink-600 underline underline-offset-2 hover:text-cyan-600"
+                    >
+                      Forgot your password?
+                    </a>
+                  </p>
+                )}
                 {loginError && (
                   <p class="text-sm font-medium text-red-600" role="alert">
                     {loginError}

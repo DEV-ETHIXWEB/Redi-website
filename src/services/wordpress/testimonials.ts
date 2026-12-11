@@ -23,6 +23,6 @@ import * as normalize from './normalize';
  * `menu_order` or an ACF field on the WP side if a specific sequence matters.
  */
 export async function getTestimonials(): Promise<Testimonial[]> {
-  const remote = await wpFetch<Testimonial[]>('/wp-json/wp/v2/testimonial?_embed');
+  const remote = await wpFetch<Testimonial[]>('/wp-json/wp/v2/testimonial?_embed&per_page=100');
   return normalize.list(remote, seed as Testimonial[], normalize.testimonial);
 }

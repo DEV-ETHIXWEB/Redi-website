@@ -7,10 +7,27 @@ import tailwindcss from '@tailwindcss/vite';
 
 import vercel from '@astrojs/vercel';
 import node from '@astrojs/node';
+import { readdirSync } from 'node:fs';
 
 // The Vercel adapter's packaging step requires symlink permissions that
 // Windows dev machines typically lack; use the Node adapter for local builds.
 const isVercel = Boolean(process.env.VERCEL);
+
+// Site Selectors Guild member files, as encrypted blobs.
+//
+// Outside public/ on purpose - anything in public/ is served by the CDN to
+// anyone - and read at request time by
+// src/pages/site-selectors-guild/files/[file].ts once it has checked the
+// visitor is a member. Vercel only ships files the bundle names, so these have
+// to be listed explicitly or every download 404s there.
+//
+// Encrypted because both GitHub repositories are public and Vercel builds only
+// from git: the plaintext in private/guild/ is gitignored, and what ships is
+// AES-256-GCM ciphertext that is useless without GUILD_FILES_KEY. Regenerate
+// with scripts/encrypt-guild-files.mjs.
+const GUILD_FILES = readdirSync(new URL('./private/guild-encrypted/', import.meta.url))
+  .filter((name) => name.endsWith('.enc'))
+  .map((name) => `./private/guild-encrypted/${name}`);
 
 // https://astro.build/config
 export default defineConfig({
@@ -59,10 +76,17 @@ export default defineConfig({
       // so listing them in the sitemap sent a contradictory signal to
       // search engines. Keep this filter's route list in sync with the
       // `noindex` prop on those pages if either changes.
+      // The Guild routes are member-only and noindex as well.
       filter: (page) =>
-        !['sign-in', 'register', 'forgot-password', 'set-password'].some((route) =>
-          page.endsWith(`/${route}`),
-        ),
+        ![
+          'sign-in',
+          'register',
+          'forgot-password',
+          'set-password',
+          'guild-login',
+          'members',
+          'site-selectors-guild',
+        ].some((route) => page.endsWith(`/${route}`)),
     }),
   ],
 
@@ -100,6 +124,17 @@ export default defineConfig({
         access: 'secret',
         optional: true,
       }),
+      // Decrypts the Guild member files (see
+      // src/pages/site-selectors-guild/files/[file].ts). They ship as
+      // ciphertext because both GitHub repositories are public; without this
+      // key the committed bytes are useless, and the member downloads return
+      // 404 rather than serving anything. Generate with:
+      //   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+      GUILD_FILES_KEY: envField.string({
+        context: 'server',
+        access: 'secret',
+        optional: true,
+      }),
       // Pre-launch gate over the WHOLE site (see src/middleware.ts). Unset ->
       // no gate at all, so local dev and any environment that has not set it
       // behave exactly as before rather than locking everyone out. Set it on
@@ -112,5 +147,5 @@ export default defineConfig({
     },
   },
 
-  adapter: isVercel ? vercel() : node({ mode: 'standalone' }),
+  adapter: isVercel ? vercel({ includeFiles: GUILD_FILES }) : node({ mode: 'standalone' }),
 });

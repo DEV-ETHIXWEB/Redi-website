@@ -64,6 +64,22 @@ export async function getSiteSettings(): Promise<SiteSettings> {
     client's LinkedIn URL and the nav targets stay code-owned.
   */
   const settings = overlay(seed as SiteSettings, await getOverride('siteSettings'));
+
+  /*
+    The header button was renamed from "Sign In" to "Guild Login" at the
+    client's request (ClickUp, "Add new page and login function"), and now
+    leads to /guild-login. WordPress still holds "Sign In" in this field from
+    before the rename - saved there, so it overlays the seed and would put the
+    old name back on the live site while the button goes somewhere new.
+
+    Only that one stale value is set aside. Anything else an editor types is
+    still honoured, so the field keeps working as an editable label.
+  */
+  const signInLabel = settings.ctaNav.signIn.label.trim();
+  if (signInLabel === '' || signInLabel.toLowerCase() === 'sign in') {
+    settings.ctaNav.signIn.label = (seed as SiteSettings).ctaNav.signIn.label;
+  }
+
   return {
     ...settings,
     footer: {

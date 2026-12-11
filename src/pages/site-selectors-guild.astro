@@ -1,0 +1,1023 @@
+---
+export const prerender = false;
+
+import BaseLayout from '@/components/layout/BaseLayout.astro';
+import PageHero from '@/components/sections/PageHero.astro';
+import SitesBrowser from '@/components/sections/SitesBrowser.astro';
+import ScoreTierCard from '@/components/cards/ScoreTierCard.astro';
+import Icon from '@/components/ui/Icon.astro';
+import Button from '@/components/ui/Button.astro';
+import { SSG_PORTAL_PASSWORD } from 'astro:env/server';
+import { getGuildAccess, sha256Hex, SHARED_PASSWORD_COOKIE } from '@/lib/guild-access';
+import { MEMBER_FILES, memberFileUrl } from '@/lib/guild-files';
+import { isRateLimited } from '@/lib/rate-limit';
+import { getScoreTiers, getScoringCriteria } from '@/services/wordpress';
+
+/**
+ * The Site Selectors Guild hub: the page an approved member lands on after
+ * Guild Login.
+ *
+ * Copy is the client's "SSG Hub Copy" document (Dropbox, SSG Member Login,
+ * 2026-11-25), word for word, with each "(insert ...)" note replaced by the
+ * thing it asked for. Two house rules are applied to it, as everywhere on the
+ * site: no em or en dashes in visible copy, and none of the terms on the
+ * client's own terminology guide's "avoid" list (certified, approved, etc.)
+ * when describing sites.
+ *
+ * Who gets in is decided by src/lib/guild-access.ts, shared with the
+ * member-file endpoint so the two can never disagree.
+ *
+ * This replaces /members, which now redirects here.
+ */
+
+// The Site Selectors Guild's own LOIS organisation: the members-only view,
+// not the public one on /sites. The copy calls this link confidential, so it
+// appears only on this page, behind the access check.
+const SSG_ORGANIZATION_ID = '6abd366c02451c55df5b7daa';
+const LOIS_MEMBER_URL = `https://app.locationone.com/sites?organization=${SSG_ORGANIZATION_ID}`;
+
+const NICKI_EMAIL = 'Nicki@REDISites.com';
+const NICKI_MAILTO = `mailto:${NICKI_EMAIL}`;
+
+/**
+ * The member training recording. None was supplied with the hub material, and
+ * on 2026-12-10 the client asked for the page to go live without it.
+ *
+ * Paste the URL here when it arrives: the "Watch the recording" button
+ * appears, the slides button steps back to the secondary style, and the
+ * paragraph switches to the wording that mentions the recording. While it is
+ * empty the section offers the slides alone and says nothing about a
+ * recording - an earlier version left the copy telling members to watch
+ * something that was not there.
+ */
+const TRAINING_VIDEO_URL = '';
+
+/* ------------------------------------------------------------------------ */
+/* Legacy shared password                                                    */
+/* ------------------------------------------------------------------------ */
+
+let gateError: string | null = null;
+const sharedPassword = SSG_PORTAL_PASSWORD ?? '';
+
+if (sharedPassword && Astro.request.method === 'POST') {
+  const origin = Astro.request.headers.get('origin');
+  const isCrossOrigin = origin !== null && origin !== Astro.url.origin;
+
+  if (isCrossOrigin || isRateLimited(Astro.clientAddress ?? 'unknown')) {
+    gateError = isCrossOrigin
+      ? 'Request could not be verified. Please try again.'
+      : 'Too many attempts. Please wait a minute and try again.';
+  } else {
+    const form = await Astro.request.formData();
+    const submitted = String(form.get('password') ?? '');
+
+    if (submitted && submitted === sharedPassword) {
+      Astro.cookies.set(SHARED_PASSWORD_COOKIE, await sha256Hex(sharedPassword), {
+        path: '/',
+        httpOnly: true,
+        secure: import.meta.env.PROD,
+        sameSite: 'lax',
+        maxAge: 60 * 60 * 24 * 30,
+      });
+      return Astro.redirect('/site-selectors-guild');
+    }
+    gateError = 'Incorrect password. Please try again.';
+  }
+}
+
+const access = await getGuildAccess(Astro.cookies);
+
+/*
+  Locked and member accounts are on: send them to Guild Login rather than
+  showing the shared-password box. Two ways in on one screen is confusing, and
+  the password is the legacy path. The box below still renders when only the
+  shared password is configured.
+*/
+if (!access.unlocked && access.memberLoginEnabled) {
+  return Astro.redirect('/guild-login');
+}
+
+// Member-only, personalised: never let a shared cache keep a copy.
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const [tiers, criteria] = access.unlocked
+  ? await Promise.all([getScoreTiers(), getScoringCriteria()])
+  : [[], { weights: [] }];
+
+// Same scale as the weights table on /approach, so the two read alike.
+const WEIGHT_BANDS = ['bg-navy-950', 'bg-navy-800', 'bg-navy-700', 'bg-navy-600', 'bg-cyan-600'];
+
+const firstName = access.member?.name.trim().split(/\s+/)[0] ?? '';
+
+const SECTIONS = [
+  { id: 'start-here', label: 'Start Here' },
+  { id: 'access-the-tools', label: 'Access the Tools' },
+  { id: 'understand-the-designation', label: 'Understand the Designation' },
+  { id: 'introduce-redi-sites', label: 'Introduce REDI Sites to Clients' },
+  { id: 'training-and-resources', label: 'Training and Resources' },
+  { id: 'faq', label: 'FAQ' },
+];
+
+const TOOLS = [
+  {
+    name: 'REDI Sites Searchable Database | LOIS',
+    short: 'LOIS',
+    icon: 'map-pinned',
+    href: LOIS_MEMBER_URL,
+    host: 'app.locationone.com',
+    confidential: true,
+    body: 'Search and filter designated REDI Sites by geography, acreage, zoning, rail access and more. Explore additional map layers and heat maps available through this member portal. This link is confidential and intended for SSG member use. Please do not share it externally.',
+  },
+  {
+    name: 'Site Shepherd',
+    short: 'Site Shepherd',
+    icon: 'chart-column',
+    href: 'https://app.siteshepherd.com/',
+    host: 'app.siteshepherd.com',
+    confidential: false,
+    body: 'View and compare REDI Sites scores side by side. Members should have access to three projects: 2024 REDI Sites, 2025 REDI Sites and 2026 REDI Sites. Each site’s label in Lasso identifies the corresponding scoring year.',
+  },
+  {
+    name: 'Lasso',
+    short: 'Lasso',
+    icon: 'folder-search',
+    href: 'https://lassoedapp.com/',
+    host: 'lassoedapp.com',
+    confidential: false,
+    body: 'Access supporting documentation, detailed RFI responses, property images and each site’s scoring matrix. Lasso includes all sites in the program, including those that have not yet received a designation.',
+  },
+];
+
+const DISCLOSURE_RULES = [
+  {
+    label: 'Full disclosure',
+    icon: 'shield-check',
+    tone: 'text-green-700 bg-green-50',
+    body: 'allows you to share the application and all submitted exhibits and supporting documents.',
+  },
+  {
+    label: 'Full disclosure with exceptions',
+    icon: 'shield-alert',
+    tone: 'text-amber-700 bg-amber-50',
+    body: 'allows you to share application materials other than the listed exceptions. Obtain the site’s prior written consent before sharing any listed item.',
+  },
+  {
+    label: 'If the disclosure is blank or unclear',
+    icon: 'shield-question',
+    tone: 'text-navy-700 bg-steel-100',
+    body: 'contact the site representative to confirm what may be shared before sharing any information with a prospective client.',
+  },
+];
+
+const FAQS: { q: string; a: string; nicki?: string }[] = [
+  {
+    q: 'Can my colleagues access the tools?',
+    a: 'Yes. Members’ direct teams are eligible for access. To request access for a team member, contact',
+    nicki: '.',
+  },
+  {
+    q: 'How current is the site information?',
+    a: 'Site representatives update their information at least annually. A designation reflects what was documented at the time of review. For an active search, confirm current availability and any changes that could affect your project directly with the site representative.',
+  },
+  {
+    q: 'Does a lower designation mean I should exclude a site?',
+    a: 'Use the designation as a starting point. A site at any tier may meet your project’s requirements. Review the individual scores and supporting documentation to see where the site meets your criteria and where you may need more information.',
+  },
+  {
+    q: 'How can I become a reviewer?',
+    a: 'If you’re interested in reviewing sites, reach out to',
+    nicki: ' to learn about the reviewer pool, training and review expectations.',
+  },
+];
+
+// What the terminology guide image says, for screen readers and for anyone
+// whose image does not load. Transcribed from the image itself.
+const TERMS_USE = [
+  ['Designation', 'Sites receive a designation based on their level of readiness.'],
+  ['Readiness journey', 'Every site is at a different point in its readiness journey.'],
+  ['Level of readiness', 'The designation reflects a site’s documented level of readiness.'],
+  ['Investment readiness', 'REDI stands for Readiness Evaluation for Development and Investment.'],
+  [
+    'Emerging, Bronze, Silver, Gold, Platinum',
+    'Use the full, proper names of the designation tiers.',
+  ],
+];
+const TERMS_AVOID = [
+  ['Certified / Certification', 'REDI Sites designates sites; it does not certify them.'],
+  [
+    'Project-ready',
+    'A designation reflects site readiness, not suitability for a specific project.',
+  ],
+  ['Shovel-ready', 'This suggests a ready-or-not status rather than a range of readiness levels.'],
+  ['Passed / Failed', 'Every site that completes the review receives a designation.'],
+  ['Approved', 'Sites are designated, not approved, by REDI Sites.'],
+];
+
+const files = MEMBER_FILES;
+---
+
+<BaseLayout
+  title="Site Selectors Guild - REDI Sites"
+  description="The REDI Sites hub for Site Selectors Guild members: tools, designation guidance, client materials and training."
+  noindex
+  preloadImages={['/images/hero/home-hero-bg.webp']}
+>
+  <PageHero
+    kicker="SSG Member Portal"
+    heading="Site Selectors Guild"
+    backgroundImage="/images/hero/home-hero-bg.webp"
+  >
+    {
+      access.unlocked && (
+        <div class="bg-navy-950/75 mt-6 inline-flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl py-2 pr-2 pl-4 ring-1 ring-white/10 backdrop-blur-md">
+          {firstName && (
+            <p class="text-[15px] text-white/90 sm:text-base">
+              Welcome, <span class="font-semibold text-white">{firstName}</span>.
+            </p>
+          )}
+          {(access.member || access.sharedPasswordEnabled) && (
+            <form method="POST" action="/guild-logout" data-astro-reload>
+              <button
+                type="submit"
+                class="font-heading inline-flex items-center gap-2 rounded-md border border-white/30 px-3.5 py-2 text-xs font-semibold tracking-wide text-white uppercase transition-colors hover:border-cyan-400 hover:text-cyan-300 focus-visible:ring-[3px] focus-visible:ring-cyan-400 focus-visible:outline-none"
+              >
+                <Icon name="log-out" size={14} />
+                Sign Out
+              </button>
+            </form>
+          )}
+        </div>
+      )
+    }
+  </PageHero>
+
+  {
+    access.unlocked ? (
+      <>
+        {/* In-page navigation. Sticky under the site header on large
+            screens, a swipeable row on phones. Plain anchors: works with no
+            JavaScript, and each target has scroll-margin so its heading is
+            not hidden under the header. */}
+        <nav
+          aria-label="On this page"
+          class="border-steel-200 sticky top-0 z-30 border-b bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/80"
+        >
+          <div class="container-page">
+            <ul class="-mx-4 flex [scrollbar-width:none] gap-1 overflow-x-auto px-4 py-3 sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden">
+              {SECTIONS.map((s) => (
+                <li class="shrink-0">
+                  <a
+                    href={`#${s.id}`}
+                    class="font-heading text-ink-700 hover:bg-steel-100 hover:text-navy-950 block rounded-md px-3 py-2 text-xs font-semibold tracking-wide whitespace-nowrap uppercase transition-colors focus-visible:ring-[3px] focus-visible:ring-cyan-400 focus-visible:outline-none"
+                  >
+                    {s.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </nav>
+
+        {/* ============================ START HERE ============================ */}
+        <section
+          id="start-here"
+          class="scroll-mt-20 bg-white py-14 sm:py-20"
+          aria-labelledby="start-here-heading"
+        >
+          <div class="container-page">
+            <div class="grid gap-10 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-14">
+              <div class="max-w-[760px]">
+                <p class="font-heading text-cyan-550 text-xs font-semibold tracking-[0.2em] uppercase">
+                  01
+                </p>
+                <h2 id="start-here-heading" class="mt-2 text-3xl sm:text-4xl">
+                  Start Here
+                </h2>
+                <p class="text-ink-600 mt-5 text-base leading-relaxed sm:text-lg">
+                  REDI Sites gives SSG members and their direct teams access to tools and resources
+                  to support site searches, evaluate readiness and advise clients. This hub brings
+                  together everything you need to get started and use REDI Sites in your practice.
+                </p>
+              </div>
+
+              <aside class="bg-navy-950 self-start rounded-xl p-6 text-white sm:p-7">
+                <div class="flex size-10 items-center justify-center rounded-lg bg-white/10">
+                  <Icon name="users" size={20} class="text-cyan-400" />
+                </div>
+                <p class="mt-4 text-[15px] leading-relaxed text-white/85">
+                  To request access for a team member or schedule a training for yourself or your
+                  team, contact Nicki Dallison at{' '}
+                  <a
+                    href={NICKI_MAILTO}
+                    class="font-semibold text-cyan-300 underline underline-offset-4 hover:text-cyan-200"
+                  >
+                    {NICKI_EMAIL}
+                  </a>
+                  .
+                </p>
+              </aside>
+            </div>
+
+            {/* Before You Share Site Information */}
+            <div class="border-steel-200 mt-14 rounded-2xl border p-6 sm:p-10">
+              <div class="flex items-start gap-4">
+                <div class="flex size-11 shrink-0 items-center justify-center rounded-lg bg-amber-50">
+                  <Icon name="shield-alert" size={22} class="text-amber-700" />
+                </div>
+                <div class="max-w-[820px]">
+                  <h3 class="font-heading text-navy-950 text-xl font-bold tracking-tight sm:text-2xl">
+                    Before You Share Site Information
+                  </h3>
+                  <p class="text-ink-600 mt-3 text-[15px] leading-relaxed sm:text-base">
+                    You’re welcome to share the public REDI Sites website with clients. The member
+                    LOIS link is confidential. Please do not share it externally. Clients may view
+                    the public version of the viewer at:{' '}
+                    <a
+                      href="/sites"
+                      class="hover:text-cyan-550 font-semibold text-cyan-600 underline underline-offset-4"
+                    >
+                      https://www.redisites.com/sites
+                    </a>
+                    .
+                  </p>
+                  <p class="text-ink-600 mt-4 text-[15px] leading-relaxed sm:text-base">
+                    Before sharing application materials with a prospective client, open the site’s
+                    record in{' '}
+                    <span class="text-ink-900 inline-flex flex-wrap items-center gap-1 align-baseline font-semibold">
+                      <span>Lasso</span>
+                      <Icon name="arrow-right" size={14} class="text-ink-500" />
+                      <span>Site Information</span>
+                      <Icon name="arrow-right" size={14} class="text-ink-500" />
+                      <span>Disclosure</span>
+                    </span>{' '}
+                    and check the site’s selection.
+                  </p>
+                </div>
+              </div>
+
+              <ul class="mt-8 grid gap-4 md:grid-cols-3" role="list">
+                {DISCLOSURE_RULES.map((rule) => (
+                  <li class="bg-steel-100/60 flex h-full flex-col rounded-xl p-5">
+                    <span
+                      class:list={['flex size-9 items-center justify-center rounded-lg', rule.tone]}
+                    >
+                      <Icon name={rule.icon} size={18} />
+                    </span>
+                    <p class="text-ink-600 mt-4 text-[15px] leading-relaxed">
+                      <strong class="text-ink-900">{rule.label}</strong>
+                      {rule.label.startsWith('If') ? ', ' : ' '}
+                      {rule.body}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+
+              <figure class="mt-10">
+                <figcaption class="font-heading text-ink-900 text-base font-bold tracking-tight">
+                  Where to find the disclosure information
+                </figcaption>
+                <a
+                  href={memberFileUrl('before-you-share.webp')}
+                  target="_blank"
+                  rel="noopener"
+                  class="group ring-steel-200 hover:shadow-card mt-4 block overflow-hidden rounded-xl ring-1 transition-shadow"
+                  aria-label="Open the disclosure screenshot full size in a new tab"
+                >
+                  <img
+                    src={memberFileUrl('before-you-share.webp')}
+                    alt="The Disclosure screen in Lasso. In the left menu, under 0. Site Information, item d. Disclosure is selected. The instructions explain Full disclosure and Full disclosure with exceptions. Question 1, Disclosure Authorization, shows the site's selection (here, Full disclosure with exceptions), and question 2 lists the exceptions (here, Environmental Studies)."
+                    width="1091"
+                    height="676"
+                    loading="lazy"
+                    decoding="async"
+                    class="w-full bg-white"
+                  />
+                </a>
+              </figure>
+            </div>
+          </div>
+        </section>
+
+        {/* ========================= ACCESS THE TOOLS ========================= */}
+        <section
+          id="access-the-tools"
+          class="bg-steel-100 scroll-mt-20 py-14 sm:py-20"
+          aria-labelledby="access-the-tools-heading"
+        >
+          <div class="container-page">
+            <div class="max-w-[820px]">
+              <p class="font-heading text-cyan-550 text-xs font-semibold tracking-[0.2em] uppercase">
+                02
+              </p>
+              <h2 id="access-the-tools-heading" class="mt-2 text-3xl sm:text-4xl">
+                Access the Tools
+              </h2>
+              <p class="text-ink-600 mt-5 text-base leading-relaxed sm:text-lg">
+                <strong class="text-ink-900">For a corporate site search:</strong> Start in LOIS to
+                find designated sites that meet your initial criteria. Use Site Shepherd to compare
+                scores, then review the RFI responses and supporting documents in Lasso to assess
+                the factors that matter most to your project.
+              </p>
+            </div>
+
+            {/* The three steps in order, as the sentence above describes them. */}
+            <ol class="mt-8 flex flex-wrap items-center gap-2 text-sm" aria-label="Search workflow">
+              {TOOLS.map((tool, i) => (
+                <li class="flex items-center gap-2">
+                  <span class="font-heading text-navy-950 shadow-soft inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 font-semibold">
+                    <span class="bg-navy-950 flex size-5 items-center justify-center rounded-full text-[11px] text-white">
+                      {i + 1}
+                    </span>
+                    {tool.short}
+                  </span>
+                  {i < TOOLS.length - 1 && (
+                    <Icon name="arrow-right" size={16} class="text-ink-500" />
+                  )}
+                </li>
+              ))}
+            </ol>
+
+            {/* Whole card is the link, as the client asked: "click on the
+                card and go to the website". */}
+            <ul class="mt-8 grid gap-5 lg:grid-cols-3" role="list">
+              {TOOLS.map((tool) => (
+                <li class="h-full">
+                  <a
+                    href={tool.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="group shadow-soft hover:shadow-lifted ring-steel-200 relative flex h-full flex-col rounded-xl bg-white p-6 ring-1 transition-all duration-300 ease-out hover:-translate-y-1.5 focus-visible:ring-[3px] focus-visible:ring-cyan-400 focus-visible:outline-none sm:p-7"
+                  >
+                    <div class="flex items-start justify-between gap-4">
+                      <span class="bg-navy-950 flex size-12 items-center justify-center rounded-xl">
+                        <Icon name={tool.icon} size={22} class="text-cyan-400" />
+                      </span>
+                      {tool.confidential && (
+                        <span class="font-heading inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-bold tracking-wide text-amber-800 uppercase">
+                          <Icon name="lock" size={12} />
+                          Confidential
+                        </span>
+                      )}
+                    </div>
+                    <h3 class="font-heading text-navy-950 mt-5 text-lg font-bold tracking-tight">
+                      {tool.name}
+                    </h3>
+                    <p class="text-ink-600 mt-3 flex-1 text-[15px] leading-relaxed">{tool.body}</p>
+                    <span class="border-steel-200 mt-6 flex items-center justify-between gap-3 border-t pt-4">
+                      <span class="text-ink-500 truncate text-sm">{tool.host}</span>
+                      <span class="font-heading group-hover:text-cyan-550 inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold tracking-wide text-cyan-600 uppercase">
+                        Open
+                        <Icon name="external-link" size={15} />
+                      </span>
+                    </span>
+                    <span class="sr-only"> (opens in a new tab)</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+
+            <div class="mt-8 grid gap-4 md:grid-cols-2">
+              <p class="text-ink-600 flex items-start gap-3 rounded-xl bg-white p-5 text-[15px] leading-relaxed">
+                <Icon name="mail" size={18} class="text-navy-700 mt-0.5 shrink-0" />
+                <span>
+                  Need access to Site Shepherd or Lasso? Contact Nicki Dallison,{' '}
+                  <a
+                    href={NICKI_MAILTO}
+                    class="hover:text-cyan-550 font-semibold text-cyan-600 underline underline-offset-4"
+                  >
+                    {NICKI_EMAIL}
+                  </a>
+                  .
+                </span>
+              </p>
+              <p class="text-ink-600 flex items-start gap-3 rounded-xl bg-white p-5 text-[15px] leading-relaxed">
+                <Icon name="presentation" size={18} class="text-navy-700 mt-0.5 shrink-0" />
+                <span>
+                  For more detailed information, explore the{' '}
+                  <a
+                    href={memberFileUrl('member-training.pptx')}
+                    class="hover:text-cyan-550 font-semibold text-cyan-600 underline underline-offset-4"
+                    data-astro-reload
+                  >
+                    member training deck
+                  </a>{' '}
+                  <span class="text-ink-500 text-sm">({files['member-training.pptx'].label})</span>.
+                </span>
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* The members-only LOIS map itself, kept from the previous portal so
+            a member can search without leaving the site. */}
+        <SitesBrowser
+          organizationId={SSG_ORGANIZATION_ID}
+          label="REDI Sites searchable database for Guild members"
+        />
+
+        {/* ===================== UNDERSTAND THE DESIGNATION ==================== */}
+        <section
+          id="understand-the-designation"
+          class="scroll-mt-20 bg-white py-14 sm:py-20"
+          aria-labelledby="understand-heading"
+        >
+          <div class="container-page">
+            <div class="max-w-[820px]">
+              <p class="font-heading text-cyan-550 text-xs font-semibold tracking-[0.2em] uppercase">
+                03
+              </p>
+              <h2 id="understand-heading" class="mt-2 text-3xl sm:text-4xl">
+                Understand the Designation
+              </h2>
+              <p class="text-ink-600 mt-5 text-base leading-relaxed sm:text-lg">
+                A REDI Sites designation provides a consistent way to understand a site’s level of
+                readiness.
+              </p>
+              <p class="text-ink-600 mt-4 text-base leading-relaxed sm:text-lg">
+                Every site that completes the review receives one of five designations: Emerging,
+                Bronze, Silver, Gold or Platinum.
+              </p>
+            </div>
+
+            {/* The same tier cards as the public site, from the same data. */}
+            {tiers.length > 0 && (
+              <ul class="mt-10 grid gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5" role="list">
+                {tiers.map((tier) => (
+                  <li class="h-full">
+                    <ScoreTierCard tier={tier} />
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div class="mt-14 grid gap-10 lg:grid-cols-2 lg:gap-14">
+              <div>
+                <h3 class="font-heading text-ink-900 text-xl font-bold tracking-tight sm:text-2xl">
+                  What is evaluated?
+                </h3>
+                <p class="text-ink-600 mt-3 text-[15px] leading-relaxed sm:text-base">
+                  Sites are evaluated across five categories:
+                </p>
+                {/* The public site's weights table, as a vertical list so it
+                    fits half the width and stays readable on a phone. The
+                    bar length is the weight, so it reads as a chart too. */}
+                <div class="shadow-card mt-6 overflow-hidden rounded-xl bg-white">
+                  <table class="w-full text-left text-sm">
+                    <caption class="sr-only">
+                      REDI Sites evaluation categories and their weights
+                    </caption>
+                    <thead class="bg-navy-950 text-white">
+                      <tr>
+                        <th
+                          scope="col"
+                          class="font-heading px-5 py-3 text-xs font-semibold tracking-wide uppercase"
+                        >
+                          Category
+                        </th>
+                        <th
+                          scope="col"
+                          class="font-heading w-[48%] px-5 py-3 text-right text-xs font-semibold tracking-wide uppercase"
+                        >
+                          Weight
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {criteria.weights.map((weight, index) => (
+                        <tr class="border-steel-200 border-t first:border-t-0">
+                          <th
+                            scope="row"
+                            class="text-ink-800 px-5 py-3.5 text-[14.5px] font-semibold"
+                          >
+                            {weight.label}
+                          </th>
+                          <td class="px-5 py-3.5">
+                            <div class="flex items-center justify-end gap-3">
+                              <span
+                                class="bg-steel-100 hidden h-2.5 flex-1 overflow-hidden rounded-full sm:block"
+                                aria-hidden="true"
+                              >
+                                <span
+                                  class:list={[
+                                    'block h-full rounded-full',
+                                    WEIGHT_BANDS[index % WEIGHT_BANDS.length],
+                                  ]}
+                                  style={`width: ${(weight.weightPercent / 30) * 100}%`}
+                                />
+                              </span>
+                              <span class="font-heading text-navy-950 w-12 text-right text-lg font-bold">
+                                {weight.weightPercent}%
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="space-y-10">
+                <div>
+                  <h3 class="font-heading text-ink-900 text-xl font-bold tracking-tight sm:text-2xl">
+                    What documentation do sites submit?
+                  </h3>
+                  <p class="text-ink-600 mt-3 text-[15px] leading-relaxed sm:text-base">
+                    The REDI Sites Document Guide outlines the supporting materials sites are asked
+                    to submit with their RFI, including examples such as surveys, utility letters
+                    and environmental studies. Use the guide to see what documentation supports the
+                    review.
+                  </p>
+                  <Button
+                    href={memberFileUrl('document-guide-2026.pdf')}
+                    variant="dark"
+                    size="sm"
+                    icon="file-text"
+                    iconPosition="left"
+                    class="mt-5"
+                    target="_blank"
+                    rel="noopener"
+                    reload
+                  >
+                    View the REDI Sites Document Guide
+                  </Button>
+                  <p class="text-ink-500 mt-2 text-xs">
+                    {files['document-guide-2026.pdf'].label}, opens in a new tab
+                  </p>
+                </div>
+
+                <div>
+                  <h3 class="font-heading text-ink-900 text-xl font-bold tracking-tight sm:text-2xl">
+                    What does the designation tell you?
+                  </h3>
+                  <p class="text-ink-600 mt-3 text-[15px] leading-relaxed sm:text-base">
+                    Each tier represents a stage in the readiness journey. The designation reflects
+                    a site’s documented level of readiness at the time of review. Members can use it
+                    as a starting point for comparing sites, identifying information gaps and
+                    assessing potential fit with a project’s requirements.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ===================== INTRODUCE REDI SITES ===================== */}
+        <section
+          id="introduce-redi-sites"
+          class="bg-steel-100 scroll-mt-20 py-14 sm:py-20"
+          aria-labelledby="introduce-heading"
+        >
+          <div class="container-page">
+            <div class="grid gap-10 lg:grid-cols-2 lg:gap-14">
+              <div>
+                <p class="font-heading text-cyan-550 text-xs font-semibold tracking-[0.2em] uppercase">
+                  04
+                </p>
+                <h2 id="introduce-heading" class="mt-2 text-3xl sm:text-4xl">
+                  Introduce REDI Sites to Clients
+                </h2>
+                <p class="text-ink-600 mt-5 text-base leading-relaxed">
+                  When a client is preparing an industrial site for investment or deciding where to
+                  focus its next round of due diligence, introduce them to REDI Sites. The program
+                  gives communities a consistent way to understand where a site stands today and
+                  what they can do to improve its readiness.
+                </p>
+                <p class="text-ink-600 mt-4 text-base leading-relaxed">
+                  Every site that completes the review receives a designation based on its
+                  documented level of readiness, along with feedback to guide future improvements.
+                  Designated sites are also listed in a searchable national database, giving them
+                  more visibility with site selectors and corporate real estate teams.
+                </p>
+              </div>
+
+              <div class="shadow-card rounded-2xl bg-white p-6 sm:p-8">
+                <h3 class="font-heading text-ink-900 text-xl font-bold tracking-tight sm:text-2xl">
+                  Start the conversation
+                </h3>
+                <p class="text-ink-600 mt-3 text-[15px] leading-relaxed">
+                  Use this sample email to introduce REDI Sites to a client. Download the editable
+                  Word template and tailor it to the site or community you’re working with. It
+                  includes a brief overview of the designation process, a link to the public REDI
+                  Sites website, and an offer to connect the client with Nicki and Stevie.
+                </p>
+
+                {/* A glimpse of the template, taken from the document itself,
+                    so a member knows what they are downloading. */}
+                <div
+                  class="border-steel-200 bg-steel-100/50 relative mt-6 overflow-hidden rounded-xl border"
+                  aria-hidden="true"
+                >
+                  <div class="border-steel-200 flex items-center gap-2 border-b bg-white px-4 py-2.5">
+                    <Icon name="mail" size={15} class="text-ink-500" />
+                    <span class="text-ink-500 text-xs">Subject:</span>
+                    <span class="text-ink-900 truncate text-xs font-semibold">
+                      A Site Readiness Resource for [Site or Community Name]
+                    </span>
+                  </div>
+                  <div class="text-ink-600 space-y-2 px-4 pt-3 pb-8 text-[13px] leading-relaxed">
+                    <p>Hi [Name],</p>
+                    <p>
+                      I’ve been thinking about [site or project name] and wanted to share a resource
+                      that may be helpful as you plan your next steps.
+                    </p>
+                    <p>
+                      REDI Sites is a national site readiness designation program developed in
+                      affiliation with the Site Selectors Guild…
+                    </p>
+                  </div>
+                  <div class="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-white to-transparent" />
+                </div>
+
+                <Button
+                  href={memberFileUrl('client-introduction-email.docx')}
+                  variant="dark"
+                  size="sm"
+                  icon="download"
+                  iconPosition="left"
+                  class="mt-6"
+                  reload
+                >
+                  REDI Sites Client Introduction Email
+                </Button>
+                <p class="text-ink-500 mt-2 text-xs">
+                  {files['client-introduction-email.docx'].label}, editable
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ===================== TRAINING AND RESOURCES ===================== */}
+        <section
+          id="training-and-resources"
+          class="scroll-mt-20 bg-white py-14 sm:py-20"
+          aria-labelledby="training-heading"
+        >
+          <div class="container-page">
+            <p class="font-heading text-cyan-550 text-xs font-semibold tracking-[0.2em] uppercase">
+              05
+            </p>
+            <h2 id="training-heading" class="mt-2 text-3xl sm:text-4xl">
+              Training and Resources
+            </h2>
+
+            {/* Member Training */}
+            <div class="bg-navy-950 mt-10 grid gap-8 overflow-hidden rounded-2xl p-6 text-white sm:p-10 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
+              <div class="flex items-start gap-5">
+                <span class="hidden size-14 shrink-0 items-center justify-center rounded-xl bg-white/10 sm:flex">
+                  <Icon name="graduation-cap" size={26} class="text-cyan-400" />
+                </span>
+                <div class="max-w-[720px]">
+                  <h3 class="font-heading text-xl font-bold tracking-tight text-white sm:text-2xl">
+                    Member Training
+                  </h3>
+                  <p class="mt-3 text-[15px] leading-relaxed text-white/80 sm:text-base">
+                    {TRAINING_VIDEO_URL
+                      ? 'Watch the recording for live demonstrations of how to search designated sites in LOIS, review documentation in Lasso and compare scores in Site Shepherd. Download the slides for a quick reference.'
+                      : 'The training slides walk through how to search designated sites in LOIS, review documentation in Lasso and compare scores in Site Shepherd.'}
+                  </p>
+                </div>
+              </div>
+              <div class="flex flex-col gap-3 sm:flex-row lg:flex-col">
+                {TRAINING_VIDEO_URL && (
+                  <Button
+                    href={TRAINING_VIDEO_URL}
+                    external
+                    variant="primary"
+                    size="sm"
+                    icon="play"
+                    iconPosition="left"
+                  >
+                    Watch the recording
+                  </Button>
+                )}
+                <Button
+                  href={memberFileUrl('member-training.pptx')}
+                  variant={TRAINING_VIDEO_URL ? 'outline-filled' : 'primary'}
+                  size="sm"
+                  icon="download"
+                  iconPosition="left"
+                  reload
+                >
+                  Download the slides
+                </Button>
+                <p class="text-center text-xs text-white/60">
+                  {files['member-training.pptx'].label}
+                </p>
+              </div>
+            </div>
+
+            {/* REDI Terminology Guide */}
+            <div class="mt-14">
+              <h3 class="font-heading text-ink-900 text-xl font-bold tracking-tight sm:text-2xl">
+                REDI Terminology Guide
+              </h3>
+              <figure class="mt-5">
+                <a
+                  href={memberFileUrl('terminology-guide.webp')}
+                  target="_blank"
+                  rel="noopener"
+                  class="ring-steel-200 hover:shadow-card block overflow-hidden rounded-xl bg-white ring-1 transition-shadow"
+                  aria-label="Open the terminology guide full size in a new tab"
+                >
+                  <img
+                    src={memberFileUrl('terminology-guide.webp')}
+                    alt="Getting the Language Right: terms to use and terms to avoid. The full list follows as text."
+                    width="1600"
+                    height="891"
+                    loading="lazy"
+                    decoding="async"
+                    class="w-full"
+                  />
+                </a>
+                {/* The image's words, so the guide still works for a screen
+                    reader, a search on the page, or a slow connection. */}
+                <figcaption class="sr-only">
+                  <p>
+                    Getting the Language Right. The words we use reflect how REDI Sites works.
+                    Consistent terminology helps communicate the program clearly and accurately.
+                  </p>
+                  <p>Use these terms:</p>
+                  <ul>
+                    {TERMS_USE.map(([t, d]) => (
+                      <li>
+                        {t}: {d}
+                      </li>
+                    ))}
+                  </ul>
+                  <p>Avoid these terms:</p>
+                  <ul>
+                    {TERMS_AVOID.map(([t, d]) => (
+                      <li>
+                        {t}: {d}
+                      </li>
+                    ))}
+                  </ul>
+                </figcaption>
+              </figure>
+            </div>
+
+            {/* REDI Logos */}
+            <div class="border-steel-200 mt-14 grid gap-8 rounded-2xl border p-6 sm:p-10 lg:grid-cols-2 lg:items-center">
+              <div>
+                <h3 class="font-heading text-ink-900 text-xl font-bold tracking-tight sm:text-2xl">
+                  REDI Logos
+                </h3>
+                <p class="text-ink-600 mt-3 text-[15px] leading-relaxed sm:text-base">
+                  SSG members and their teams may use the official REDI Sites logo in presentations,
+                  proposals and other materials that reference the program.
+                </p>
+                <Button
+                  href={memberFileUrl('redi-sites-logos.zip')}
+                  variant="dark"
+                  size="sm"
+                  icon="download"
+                  iconPosition="left"
+                  class="mt-6"
+                  reload
+                >
+                  Download REDI logos
+                </Button>
+                <p class="text-ink-500 mt-2 text-xs">
+                  {files['redi-sites-logos.zip'].label}: horizontal (PNG, transparent) and stacked
+                  (JPG)
+                </p>
+              </div>
+              <div class="bg-steel-100 grid grid-cols-[3fr_2fr] items-center gap-6 rounded-xl p-6 sm:p-8">
+                <img
+                  src={memberFileUrl('logo-horizontal.webp')}
+                  alt="REDI Sites horizontal logo"
+                  width="640"
+                  height="184"
+                  loading="lazy"
+                  decoding="async"
+                  class="w-full"
+                />
+                <img
+                  src={memberFileUrl('logo-stacked.webp')}
+                  alt="REDI Sites stacked logo"
+                  width="400"
+                  height="314"
+                  loading="lazy"
+                  decoding="async"
+                  class="w-full rounded-md"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ================================ FAQ ================================ */}
+        <section
+          id="faq"
+          class="bg-steel-100 scroll-mt-20 py-14 sm:py-20"
+          aria-labelledby="faq-heading"
+        >
+          <div class="container-page">
+            <div class="grid gap-10 lg:grid-cols-[320px_minmax(0,1fr)] lg:gap-14">
+              <div>
+                <p class="font-heading text-cyan-550 text-xs font-semibold tracking-[0.2em] uppercase">
+                  06
+                </p>
+                <h2 id="faq-heading" class="mt-2 text-3xl sm:text-4xl">
+                  Frequently Asked Questions
+                </h2>
+              </div>
+              {/* <details>: no JavaScript, keyboard and screen reader friendly,
+                  and the browser's find-in-page opens a closed answer. */}
+              <div class="space-y-3">
+                {FAQS.map((item, i) => (
+                  <details class="group shadow-soft rounded-xl bg-white" open={i === 0}>
+                    <summary class="font-heading text-navy-950 flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 text-base font-bold tracking-tight sm:px-6 sm:py-5 sm:text-lg [&::-webkit-details-marker]:hidden">
+                      {item.q}
+                      <span class="bg-steel-100 flex size-8 shrink-0 items-center justify-center rounded-full transition-transform duration-200 group-open:rotate-45">
+                        <Icon name="plus" size={16} />
+                      </span>
+                    </summary>
+                    <p class="text-ink-600 px-5 pb-5 text-[15px] leading-relaxed sm:px-6 sm:pb-6 sm:text-base">
+                      {item.a}
+                      {item.nicki !== undefined && (
+                        <>
+                          {' '}
+                          <a
+                            href={NICKI_MAILTO}
+                            class="hover:text-cyan-550 font-semibold text-cyan-600 underline underline-offset-4"
+                          >
+                            Nicki Dallison
+                          </a>
+                          {item.nicki}
+                        </>
+                      )}
+                    </p>
+                  </details>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      </>
+    ) : (
+      <section class="bg-steel-100 py-16 md:py-20">
+        <div class="container-page">
+          <div class="shadow-card mx-auto max-w-[440px] rounded-2xl bg-white p-8 sm:p-10">
+            <div class="bg-navy-950 mx-auto flex size-12 items-center justify-center rounded-full">
+              <Icon name="lock" size={22} class="text-cyan-400" />
+            </div>
+            <h2 class="font-heading text-navy-950 mt-5 text-center text-2xl font-bold tracking-tight uppercase">
+              Guild Members Only
+            </h2>
+            <p class="text-ink-600 mt-2 text-center text-sm leading-relaxed">
+              This portal is for Site Selectors Guild members. Enter the member password to
+              continue.
+            </p>
+            {/* data-astro-reload: the POST sets an httpOnly cookie and
+                redirects, which needs a real navigation, not the
+                ClientRouter's fetch. */}
+            <form method="POST" class="mt-6 space-y-4" data-astro-reload>
+              <div>
+                <label
+                  for="members-gate-password"
+                  class="font-heading text-ink-700 mb-1.5 block text-xs font-semibold tracking-wide uppercase"
+                >
+                  Member Password
+                </label>
+                <input
+                  id="members-gate-password"
+                  name="password"
+                  type="password"
+                  required
+                  autofocus
+                  class="border-steel-300 w-full rounded-lg border bg-white px-4 py-2.5 text-base outline-none focus:border-cyan-500 focus:ring-[3px] focus:ring-cyan-400/30"
+                />
+              </div>
+              {gateError && (
+                <p class="text-sm font-medium text-red-600" role="alert">
+                  {gateError}
+                </p>
+              )}
+              <button
+                type="submit"
+                class="font-heading text-navy-950 shadow-soft hover:shadow-card flex h-[48px] w-full items-center justify-center rounded-lg bg-cyan-400 text-sm font-semibold tracking-wide uppercase transition-all duration-200 hover:bg-cyan-300"
+              >
+                Unlock
+              </button>
+            </form>
+            <p class="text-ink-600 mt-5 text-center text-xs leading-relaxed">
+              Not a Guild member yet? Visit{' '}
+              <a
+                href="https://siteselectorsguild.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="text-navy-700 font-semibold underline underline-offset-2"
+              >
+                siteselectorsguild.com
+              </a>
+              .
+            </p>
+          </div>
+        </div>
+      </section>
+    )
+  }
+</BaseLayout>

@@ -29,6 +29,6 @@ import * as normalize from './normalize';
  * through to whatever the consuming component's default/`else` branch does.
  */
 export async function getPartners(): Promise<Partner[]> {
-  const remote = await wpFetch<Partner[]>('/wp-json/wp/v2/partner?_embed');
+  const remote = await wpFetch<Partner[]>('/wp-json/wp/v2/partner?_embed&per_page=100');
   return normalize.list(remote, seed as Partner[], normalize.partner);
 }

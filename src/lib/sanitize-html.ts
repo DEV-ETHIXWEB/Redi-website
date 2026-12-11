@@ -13,8 +13,15 @@ import sanitizeHtmlLib from 'sanitize-html';
  * remember to handle itself.
  *
  * The allowlist covers standard rich-text formatting (headings, paragraphs,
- * lists, links, emphasis, tables) — enough for real editorial content,
- * nothing that executes.
+ * lists, links, emphasis, tables, images with captions) — enough for real
+ * editorial content, nothing that executes.
+ *
+ * Images (added for the news post template, 2026-12-02): the WordPress block
+ * editor writes an image as <figure><img><figcaption></figure>. Before these
+ * were allowed, every picture an editor placed in a post was silently
+ * removed. Only the attributes needed to show an image survive, `src` is
+ * limited to http(s) or a site-relative path, and every image is lazy-loaded
+ * so a long post does not download all its pictures up front.
  */
 export function sanitizeRichText(html: string): string {
   return sanitizeHtmlLib(html, {
@@ -45,16 +52,31 @@ export function sanitizeRichText(html: string): string {
       'td',
       'hr',
       'span',
+      'sup',
+      'sub',
+      'figure',
+      'figcaption',
+      'img',
     ],
     allowedAttributes: {
       a: ['href', 'target', 'rel'],
       span: ['class'],
+      img: ['src', 'srcset', 'sizes', 'alt', 'width', 'height', 'loading', 'decoding'],
+      th: ['colspan', 'rowspan', 'scope'],
+      td: ['colspan', 'rowspan'],
     },
     allowedSchemes: ['http', 'https', 'mailto', 'tel'],
+    allowedSchemesByTag: { img: ['http', 'https'] },
+    // An image with no source is just an empty box; drop it.
+    exclusiveFilter: (frame) => frame.tag === 'img' && !frame.attribs.src,
     transformTags: {
       // Force-add rel="noopener noreferrer" on any target="_blank" link,
       // regardless of what the source HTML specified.
       a: sanitizeHtmlLib.simpleTransform('a', { rel: 'noopener noreferrer' }, true),
+      img: (tagName, attribs) => ({
+        tagName,
+        attribs: { ...attribs, loading: 'lazy', decoding: 'async', alt: attribs.alt ?? '' },
+      }),
     },
   });
 }

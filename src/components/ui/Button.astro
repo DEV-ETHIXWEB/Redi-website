@@ -17,6 +17,13 @@ export interface Props extends ButtonVariants {
    */
   download?: boolean | string;
   'aria-label'?: string;
+  target?: string;
+  rel?: string;
+  /**
+   * Full page load instead of the ClientRouter's fetch. Needed for a link to a
+   * file: the router would otherwise fetch it as if it were a page.
+   */
+  reload?: boolean;
 }
 
 const {
@@ -28,15 +35,24 @@ const {
   icon,
   iconPosition = 'right',
   external = false,
+  reload = false,
   ...rest
 } = Astro.props;
 
 const classes = cn(buttonVariants({ variant, size }), className);
 const Tag = href ? 'a' : 'button';
 const externalProps = external ? { target: '_blank', rel: 'noopener noreferrer' } : {};
+const reloadProps = href && reload ? { 'data-astro-reload': true } : {};
 ---
 
-<Tag class={classes} href={href} type={!href ? type : undefined} {...externalProps} {...rest}>
+<Tag
+  class={classes}
+  href={href}
+  type={!href ? type : undefined}
+  {...externalProps}
+  {...reloadProps}
+  {...rest}
+>
   <span class="relative z-10 inline-flex items-center justify-center gap-2">
     {icon && iconPosition === 'left' && <Icon name={icon} size={18} />}
     <slot />

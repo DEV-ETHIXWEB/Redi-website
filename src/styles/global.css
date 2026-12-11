@@ -165,3 +165,109 @@
     @apply mx-auto w-full max-w-[1280px] px-6 sm:px-8;
   }
 }
+
+/*
+  News post body (src/pages/updates/[slug].astro).
+
+  Everything an editor can produce in the WordPress block editor, styled once
+  here so a new post needs no developer: headings, paragraphs, links, bold and
+  italic, bulleted and numbered lists, quotes, tables, dividers and images
+  with captions. Tailwind's reset removes list bullets and link styling, so
+  without these a post's lists rendered as plain run-on lines.
+
+  What reaches this markup is decided by src/lib/sanitize-html.ts.
+*/
+@layer components {
+  .prose-article {
+    @apply text-ink-600 text-[16px] leading-[1.75] sm:text-[17px];
+  }
+
+  .prose-article > :first-child {
+    margin-top: 0;
+  }
+
+  .prose-article p {
+    @apply mt-6;
+  }
+
+  .prose-article h2 {
+    @apply text-navy-950 mt-14 text-2xl leading-tight sm:text-3xl;
+  }
+
+  .prose-article h3 {
+    @apply text-ink-900 mt-12 text-lg leading-snug sm:text-xl;
+  }
+
+  .prose-article h4,
+  .prose-article h5,
+  .prose-article h6 {
+    @apply text-ink-900 mt-10 text-base tracking-wide;
+  }
+
+  /* A heading is followed closely by what it introduces. */
+  .prose-article :is(h2, h3, h4, h5, h6) + * {
+    @apply mt-3;
+  }
+
+  .prose-article a {
+    @apply hover:text-cyan-550 hover:decoration-cyan-550 font-semibold break-words text-cyan-600 underline decoration-cyan-600/40 underline-offset-4 transition-colors;
+  }
+
+  .prose-article strong,
+  .prose-article b {
+    @apply text-ink-900 font-bold;
+  }
+
+  .prose-article ul,
+  .prose-article ol {
+    @apply mt-6 space-y-2 pl-6;
+  }
+
+  .prose-article ul {
+    @apply list-disc;
+  }
+
+  .prose-article ol {
+    @apply list-decimal;
+  }
+
+  .prose-article li::marker {
+    @apply text-cyan-600;
+  }
+
+  .prose-article li > :is(ul, ol) {
+    @apply mt-2;
+  }
+
+  .prose-article blockquote {
+    @apply text-ink-800 mt-8 border-l-4 border-cyan-400 pl-6 text-lg leading-relaxed italic;
+  }
+
+  .prose-article hr {
+    @apply border-steel-200 my-12 border-t;
+  }
+
+  .prose-article figure {
+    @apply mt-10;
+  }
+
+  .prose-article img {
+    @apply shadow-soft h-auto max-w-full rounded-xl;
+  }
+
+  .prose-article figcaption {
+    @apply text-ink-500 mt-3 text-center text-sm;
+  }
+
+  .prose-article table {
+    @apply shadow-soft mt-8 block w-full overflow-x-auto rounded-xl bg-white text-left text-sm sm:table;
+  }
+
+  .prose-article th {
+    @apply bg-navy-950 font-heading px-4 py-3 text-xs font-semibold tracking-wide text-white uppercase;
+  }
+
+  .prose-article td {
+    @apply border-steel-200 border-t px-4 py-3 align-top;
+  }
+}

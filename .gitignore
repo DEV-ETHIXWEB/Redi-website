@@ -36,3 +36,17 @@ pnpm-debug.log*
 
 # Packaged WordPress plugins - built by scripts/wp-page-editor/build.mjs --zip
 wordpress-plugins/*.zip
+
+# Site Selectors Guild member files.
+#
+# private/guild/ holds the originals and is NEVER committed: both GitHub
+# repositories are public, so the Guild's members-only material would be
+# downloadable by anyone, permanently - git history keeps it even after a
+# delete. That is exactly what the member login exists to prevent.
+#
+# private/guild-encrypted/ IS committed. Vercel only builds from git, so the
+# files have to be in the repository; they go in as AES-256-GCM ciphertext
+# under a key that lives only in the environment, which makes the bytes in
+# the public repo useless on their own. Regenerate with
+# scripts/encrypt-guild-files.mjs after changing anything in private/guild/.
+private/guild/

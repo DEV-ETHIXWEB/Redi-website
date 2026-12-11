@@ -1,7 +1,9 @@
 ---
 import BaseLayout from '@/components/layout/BaseLayout.astro';
 import Icon from '@/components/ui/Icon.astro';
-import { getAllBlogSlugs, getBlogPostBySlug } from '@/services/wordpress';
+import LinkedInIcon from '@/components/ui/LinkedInIcon.astro';
+import BlogCard from '@/components/cards/BlogCard.astro';
+import { getAllBlogSlugs, getBlogPostBySlug, getBlogPosts } from '@/services/wordpress';
 import { formatDate } from '@/utils/format';
 import { heroSrcSet } from '@/utils/responsive-image';
 import { sanitizeRichText } from '@/lib/sanitize-html';
@@ -65,6 +67,75 @@ const metaDescription =
     .slice(0, 160)
     .trim() ||
   [post.title, post.source].filter(Boolean).join(' - ');
+
+/*
+  The news post template.
+
+  Built for posts written in WordPress (Posts > Add New), so a new post needs
+  no developer: title, the body from the block editor, the excerpt as the
+  subtitle, the featured image (or the Hero Image field) at the top, tags as
+  the category line, and the "Author / Byline" field. See
+  docs/NEWS-POST-TEMPLATE.md for the editor's guide.
+
+  The first post through it is the Strata Platforms press release
+  (2026-12-01).
+*/
+
+const bodyHtml = sanitizeRichText(post.contentHtml ?? '');
+const plainBody = bodyHtml
+  .replace(/<[^>]+>/g, ' ')
+  .replace(/&[a-z#0-9]+;/gi, ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
+const hasBody = plainBody.length > 0;
+
+// Roughly 225 words a minute; never "0 min".
+const readingMinutes = hasBody ? Math.max(1, Math.round(plainBody.split(' ').length / 225)) : 0;
+
+/*
+  The excerpt is shown as a subtitle under the headline, the way a press
+  release carries one. Skipped when it would only repeat what is already on
+  the page: when it is the headline itself (most external posts), or when
+  WordPress generated it from the opening of the body because the editor left
+  the Excerpt box empty.
+*/
+const normalise = (text: string) =>
+  text
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&[a-z#0-9]+;/gi, ' ')
+    .replace(/[^a-z0-9]+/gi, ' ')
+    .trim()
+    .toLowerCase();
+const dekText = (post.excerpt ?? '')
+  .replace(/<[^>]+>/g, ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
+const dekKey = normalise(dekText).replace(/ (more|read more)$/, '');
+const showDek =
+  hasBody &&
+  dekKey.length > 0 &&
+  dekKey !== normalise(post.title) &&
+  !normalise(plainBody).startsWith(dekKey.slice(0, 80));
+
+const hero = post.heroImage ?? post.featuredImage;
+
+const pageUrl = new URL(`/updates/${post.slug}`, Astro.site).toString();
+const shareLinks = [
+  {
+    label: 'Share on LinkedIn',
+    icon: 'linkedin',
+    href: `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(pageUrl)}`,
+  },
+  {
+    label: 'Share by email',
+    icon: 'mail',
+    href: `mailto:?subject=${encodeURIComponent(post.title)}&body=${encodeURIComponent(pageUrl)}`,
+  },
+];
+
+// Three more posts, newest first, so a reader is never at a dead end.
+const { items: recent } = await getBlogPosts({ perPage: 4 });
+const related = recent.filter((p) => p.slug !== post.slug).slice(0, 3);
 ---
 
 <BaseLayout
@@ -76,77 +147,204 @@ const metaDescription =
   author={post.author.name}
   structuredData={[articleLd, breadcrumbLd]}
 >
-  <article class="bg-steel-100 pt-32 pb-20 md:pb-24">
+  <article class="bg-steel-100 pt-32 pb-16 md:pb-20">
     <div class="container-page">
       <a
         href="/updates"
         class="font-heading text-ink-800 inline-flex items-center gap-1.5 text-xs font-semibold tracking-[0.15em] uppercase transition-colors hover:text-cyan-600"
       >
         <Icon name="chevron-left" size={14} />
-        Back
+        Latest Updates
       </a>
 
-      <p class="font-heading text-cyan-550 mt-6 text-xs font-semibold tracking-[0.2em] uppercase">
-        {post.tags.join(', ')}
-      </p>
-      <h1 class="kicker !text-navy-950 mt-3 sm:!text-5xl">{post.title}</h1>
-      <p class="text-ink-600 mt-5 flex items-center gap-2.5 text-base">
+      <header class="max-w-[920px]">
         {
-          post.date && (
-            <>
-              <time datetime={post.date}>{formatDate(post.date)}</time>
-              <span aria-hidden="true">•</span>
-            </>
+          post.tags.length > 0 && (
+            <p class="font-heading text-cyan-550 mt-6 text-xs font-semibold tracking-[0.2em] uppercase">
+              {post.tags.join(', ')}
+            </p>
           )
         }
-        <span>{post.author.name}</span>
-      </p>
-
-      <img
-        src={(post.heroImage ?? post.featuredImage).url}
-        srcset={heroSrcSet((post.heroImage ?? post.featuredImage).url)}
-        sizes="(min-width: 1280px) 1232px, 100vw"
-        alt={(post.heroImage ?? post.featuredImage).alt}
-        width="1920"
-        height="1030"
-        fetchpriority="high"
-        class="shadow-card mt-8 aspect-[1038/560] w-full rounded-xl object-cover"
-      />
-
-      <div
-        class:list={[
-          'prose-article mt-14 max-w-none',
-          '[&_h2]:font-heading [&_h2]:text-navy-700 [&_h2]:text-4xl [&_h2]:font-bold [&_h2]:uppercase',
-          '[&_h3]:font-heading [&_h3]:text-ink-900 [&_h3]:mt-12 [&_h3]:text-lg [&_h3]:font-bold [&_h3]:uppercase',
-          '[&_p]:text-ink-600 [&_p]:mt-6 [&_p]:text-[15px] [&_p]:leading-relaxed sm:[&_p]:text-base',
-        ]}
-        set:html={sanitizeRichText(post.contentHtml)}
-      />
+        <h1 class="kicker !text-navy-950 mt-3 sm:!text-5xl">{post.title}</h1>
+        {
+          showDek && (
+            <p class="text-ink-700 mt-5 text-lg leading-relaxed italic sm:text-xl">{dekText}</p>
+          )
+        }
+        <p class="text-ink-600 mt-5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-base">
+          {
+            post.date && (
+              <>
+                <time datetime={post.date}>{formatDate(post.date)}</time>
+                <span aria-hidden="true">•</span>
+              </>
+            )
+          }
+          <span>{post.author.name}</span>
+          {
+            readingMinutes > 0 && (
+              <>
+                <span aria-hidden="true">•</span>
+                <span>{readingMinutes} min read</span>
+              </>
+            )
+          }
+        </p>
+      </header>
 
       {
-        post.source && (
-          <a
-            href={post.source.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="shadow-soft hover:shadow-card group mt-10 flex items-center justify-between gap-4 rounded-xl bg-white px-6 py-5 transition-all hover:-translate-y-0.5"
-          >
-            <span>
-              <span class="font-heading text-ink-600 block text-xs font-semibold tracking-[0.15em] uppercase">
-                Originally published by
-              </span>
-              <span class="font-heading text-navy-950 mt-1 block text-lg font-bold">
-                {post.source.name}
-              </span>
-            </span>
-            <Icon
-              name="arrow-right"
-              size={20}
-              class="text-navy-950 shrink-0 transition-transform group-hover:translate-x-1"
-            />
-          </a>
-        )
+        /*
+          Any shape of image, uncropped. A news photo fills the frame as
+          before; a logo or a portrait image (the first post's partnership
+          lockup is 3:2 with its artwork near the edges) sits whole in the
+          centre over a softened copy of itself, instead of having its top
+          and bottom cut off by object-cover. object-scale-down rather than
+          object-contain: a small image is shown at its own size, never
+          stretched up and blurred.
+        */
       }
+      <div
+        class="shadow-card bg-navy-950 relative isolate mt-8 aspect-[1038/560] w-full overflow-hidden rounded-xl"
+      >
+        <img
+          src={hero.url}
+          alt=""
+          aria-hidden="true"
+          class="absolute inset-0 -z-10 size-full scale-110 object-cover opacity-50 blur-2xl"
+        />
+        <img
+          src={hero.url}
+          srcset={heroSrcSet(hero.url)}
+          sizes="(min-width: 1280px) 1232px, 100vw"
+          alt={hero.alt}
+          width="1920"
+          height="1030"
+          fetchpriority="high"
+          class="size-full object-scale-down"
+        />
+      </div>
+
+      <div
+        class="mt-12 grid gap-10 lg:grid-cols-[minmax(0,1fr)_240px] lg:gap-16 xl:grid-cols-[minmax(0,1fr)_280px]"
+      >
+        <div class="min-w-0">
+          {hasBody && <div class="prose-article max-w-[760px]" set:html={bodyHtml} />}
+
+          {
+            post.source && (
+              <a
+                href={post.source.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="shadow-soft hover:shadow-card group mt-10 flex max-w-[760px] items-center justify-between gap-4 rounded-xl bg-white px-6 py-5 transition-all hover:-translate-y-0.5"
+              >
+                <span>
+                  <span class="font-heading text-ink-600 block text-xs font-semibold tracking-[0.15em] uppercase">
+                    Originally published by
+                  </span>
+                  <span class="font-heading text-navy-950 mt-1 block text-lg font-bold">
+                    {post.source.name}
+                  </span>
+                </span>
+                <Icon
+                  name="arrow-right"
+                  size={20}
+                  class="text-navy-950 shrink-0 transition-transform group-hover:translate-x-1"
+                />
+              </a>
+            )
+          }
+        </div>
+
+        <aside class="lg:sticky lg:top-8 lg:self-start" aria-label="Share this update">
+          <p class="font-heading text-ink-800 text-xs font-semibold tracking-[0.15em] uppercase">
+            Share this update
+          </p>
+          <div class="mt-3 flex flex-wrap gap-2">
+            {
+              shareLinks.map((link) => (
+                <a
+                  href={link.href}
+                  target={link.icon === 'mail' ? undefined : '_blank'}
+                  rel="noopener noreferrer"
+                  class="text-navy-950 shadow-soft hover:bg-navy-950 flex size-11 items-center justify-center rounded-full bg-white transition-colors hover:text-white"
+                  aria-label={link.label}
+                  title={link.label}
+                >
+                  {link.icon === 'linkedin' ? (
+                    <LinkedInIcon size={18} />
+                  ) : (
+                    <Icon name={link.icon} size={18} />
+                  )}
+                </a>
+              ))
+            }
+            <button
+              type="button"
+              data-copy-link={pageUrl}
+              class="text-navy-950 shadow-soft hover:bg-navy-950 flex size-11 items-center justify-center rounded-full bg-white transition-colors hover:text-white"
+              aria-label="Copy link"
+              title="Copy link"
+            >
+              <Icon name="link" size={18} />
+            </button>
+          </div>
+          <p class="text-ink-600 mt-2 h-5 text-sm" data-copy-status aria-live="polite"></p>
+        </aside>
+      </div>
     </div>
   </article>
+
+  {
+    related.length > 0 && (
+      <section class="bg-white py-14 sm:py-20" aria-labelledby="more-updates-heading">
+        <div class="container-page">
+          <div class="flex flex-wrap items-end justify-between gap-4">
+            <h2 id="more-updates-heading" class="text-3xl sm:text-4xl">
+              More Updates
+            </h2>
+            <a
+              href="/updates"
+              class="font-heading hover:text-cyan-550 inline-flex items-center gap-1.5 text-sm font-semibold tracking-wide text-cyan-600 uppercase"
+            >
+              View all
+              <Icon name="arrow-right" size={16} />
+            </a>
+          </div>
+          <ul class="mt-8 grid auto-rows-fr gap-6 sm:grid-cols-2 lg:grid-cols-3" role="list">
+            {related.map((item) => (
+              <li>
+                <BlogCard post={item} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+    )
+  }
 </BaseLayout>
+
+<script>
+  // Copy link. Re-bound on every page load because the site's ClientRouter
+  // swaps pages without a full reload.
+  function bindCopyLink() {
+    const button = document.querySelector<HTMLButtonElement>('[data-copy-link]');
+    const status = document.querySelector<HTMLElement>('[data-copy-status]');
+    if (!button || button.dataset.bound === 'true') return;
+    button.dataset.bound = 'true';
+    button.addEventListener('click', async () => {
+      const url = button.dataset.copyLink ?? window.location.href;
+      try {
+        await navigator.clipboard.writeText(url);
+        if (status) status.textContent = 'Link copied';
+      } catch {
+        if (status) status.textContent = url;
+      }
+      window.setTimeout(() => {
+        if (status) status.textContent = '';
+      }, 3000);
+    });
+  }
+  bindCopyLink();
+  document.addEventListener('astro:page-load', bindCopyLink);
+</script>

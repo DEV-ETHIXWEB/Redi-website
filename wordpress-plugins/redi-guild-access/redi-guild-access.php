@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       REDI Guild Access
  * Description:       Member accounts for the Site Selectors Guild portal. Visitors request access, an administrator approves them from Users, and WordPress emails them a link to set their password. Serves the two endpoints the website uses to register and sign people in.
- * Version:           1.0.0
+ * Version:           1.1.0
  * Author:            Ethixweb
  * Requires at least: 6.0
  * Requires PHP:      7.4
@@ -343,3 +343,98 @@ add_filter(
 	10,
 	3
 );
+
+/* -------------------------------------------------------------------------
+ * Getting members back to the website (1.1.0)
+ * ---------------------------------------------------------------------- */
+
+/**
+ * The website's Guild Login page. Members never use wp-admin; every link this
+ * plugin causes WordPress to show them should lead back here instead.
+ *
+ * Defaults to the production site. To point a staging WordPress at a staging
+ * website, set the option: `wp option update redi_guild_login_url <url>`.
+ */
+function redi_guild_login_url() {
+	$url = get_option( 'redi_guild_login_url' );
+	return is_string( $url ) && '' !== $url ? $url : 'https://www.redisites.com/guild-login';
+}
+
+function redi_guild_is_guild_user( $user ) {
+	if ( ! ( $user instanceof WP_User ) ) {
+		return false;
+	}
+	$roles = (array) $user->roles;
+	return in_array( REDI_GUILD_MEMBER, $roles, true ) || in_array( REDI_GUILD_PENDING, $roles, true );
+}
+
+/**
+ * The set-password email sent on approval.
+ *
+ * WordPress's default reads as a generic "[Site] Login Details" message about
+ * a WordPress account, which is not what a Guild member signed up for. The
+ * link it carries is kept exactly as WordPress built it (single use,
+ * expiring); only the wording around it changes, and it now says where to
+ * sign in afterwards.
+ */
+add_filter(
+	'wp_new_user_notification_email',
+	function ( $email, $user ) {
+		if ( ! redi_guild_is_guild_user( $user ) ) {
+			return $email;
+		}
+		$email['subject'] = 'Your REDI Sites Guild portal access';
+		$email['message'] =
+			sprintf( "Hi %s,\n\n", $user->display_name ? $user->display_name : $user->user_email ) .
+			"Your access to the REDI Sites portal for Site Selectors Guild members has been set up.\n\n" .
+			"Choose your password using the link below. It works once and expires, so please use it soon.\n\n" .
+			$email['message'] . "\n" .
+			"Once your password is saved, sign in here:\n" . redi_guild_login_url() . "\n\n" .
+			"Questions? Contact Nicki Dallison at Nicki@REDISites.com.\n";
+		return $email;
+	},
+	10,
+	2
+);
+
+/**
+ * After a member saves a new password (first time or a reset), WordPress
+ * would show its own "log in" screen, which leads to wp-admin, where a member
+ * has no access. Send them to the website's Guild Login instead.
+ */
+add_action(
+	'after_password_reset',
+	function ( $user ) {
+		if ( redi_guild_is_guild_user( $user ) ) {
+			wp_redirect( add_query_arg( 'password-set', '1', redi_guild_login_url() ) );
+			exit;
+		}
+	}
+);
+
+/** And if a member does sign in at wp-login.php, the same: back to the website. */
+add_filter(
+	'login_redirect',
+	function ( $redirect_to, $requested, $user ) {
+		return redi_guild_is_guild_user( $user ) ? redi_guild_login_url() : $redirect_to;
+	},
+	10,
+	3
+);
+
+/*
+ * wp_safe_redirect(), which wp-login.php uses for login_redirect, refuses hosts
+ * WordPress does not know and silently sends the
+ * visitor to wp-admin instead. Allow the website host explicitly.
+ */
+add_filter(
+	'allowed_redirect_hosts',
+	function ( $hosts ) {
+		$host = wp_parse_url( redi_guild_login_url(), PHP_URL_HOST );
+		if ( $host ) {
+			$hosts[] = $host;
+		}
+		return $hosts;
+	}
+);
+

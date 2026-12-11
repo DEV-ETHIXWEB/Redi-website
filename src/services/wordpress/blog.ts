@@ -27,7 +27,7 @@ export interface BlogQuery {
  * `getAllBlogSlugs()`, which all call this internally so there's exactly one
  * fetch-and-fallback path for blog content.
  *
- * Endpoint:  `GET /wp-json/wp/v2/posts?_embed`
+ * Endpoint:  `GET /wp-json/wp/v2/posts?_embed&per_page=100`
  * Method:    GET
  * Auth:      none (public — only published posts should be returned; WP's
  *            default REST behavior for `/posts` already excludes drafts for
@@ -65,8 +65,15 @@ export interface BlogQuery {
  * `tags` (as string labels, not term IDs — `_embed` returns term objects
  * under `_embedded['wp:term']`, which still needs mapping to plain strings).
  */
+/*
+ * `per_page=100`: WordPress returns 10 items unless asked for more, and this
+ * fetch is meant to be "every post". With 12 published it was quietly showing
+ * the newest 10 and dropping the rest, and each new post pushed another old
+ * one off Latest Updates. 100 is the most WordPress allows in one request;
+ * past that, page through with `page=` (see the scaling note below).
+ */
 async function getAllPosts(): Promise<BlogPost[]> {
-  const remote = await wpFetch<BlogPost[]>('/wp-json/wp/v2/posts?_embed');
+  const remote = await wpFetch<BlogPost[]>('/wp-json/wp/v2/posts?_embed&per_page=100');
   return normalize.list(remote, seed as BlogPost[], normalize.blogPost);
 }
 

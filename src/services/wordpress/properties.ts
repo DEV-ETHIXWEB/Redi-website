@@ -39,7 +39,7 @@ import * as normalize from './normalize';
  * NOT match this 1:1 out of the box.
  */
 export async function getProperties(): Promise<Property[]> {
-  const remote = await wpFetch<Property[]>('/wp-json/wp/v2/property?_embed');
+  const remote = await wpFetch<Property[]>('/wp-json/wp/v2/property?_embed&per_page=100');
   return normalize.list(remote, seed as Property[], normalize.property);
 }
 
