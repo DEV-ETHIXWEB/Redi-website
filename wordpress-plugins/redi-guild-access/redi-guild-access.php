@@ -199,12 +199,36 @@ add_action(
 	}
 );
 
-/** Tells the site administrator somebody is waiting, so approvals are not missed. */
+/**
+ * Where the "someone wants access" email goes.
+ *
+ * Nicki by name, at the client's request (2026-12-16), rather than whoever
+ * happens to be WordPress's administrator address - the person who approves
+ * members and the person who gets WordPress's own admin mail are not the same
+ * job, and tying them together means an unrelated settings change silently
+ * redirects the approvals.
+ *
+ * To change it without touching this file, set the `redi_guild_notify_email`
+ * option in WordPress, or add a filter on the same name. An address that does
+ * not validate is ignored and the site administrator gets the mail instead, so
+ * a typo delays an approval rather than losing the request.
+ */
+function redi_guild_notify_address() {
+	$configured = get_option( 'redi_guild_notify_email', 'Nicki@REDISites.com' );
+
+	/** Filter: redi_guild_notify_email - who receives new access requests. */
+	$address = apply_filters( 'redi_guild_notify_email', $configured );
+
+	return is_email( $address ) ? $address : get_option( 'admin_email' );
+}
+
+/** Tells whoever approves members that somebody is waiting, so requests are not missed. */
 function redi_guild_notify_admin( $name, $email ) {
-	$to      = get_option( 'admin_email' );
+	$to      = redi_guild_notify_address();
 	$subject = 'REDI Sites: someone has requested Guild portal access';
 	$body    = sprintf(
-		"%s (%s) has requested access to the Site Selectors Guild portal.\n\nApprove or remove them here:\n%s\n",
+		"%s (%s) has requested access to the Site Selectors Guild portal.\n\n"
+		. "Approve them here, then WordPress emails them a link to set their own password:\n%s\n",
 		$name,
 		$email,
 		admin_url( 'users.php?role=' . REDI_GUILD_PENDING )
