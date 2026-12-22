@@ -8,6 +8,7 @@ import CtaBanner from '@/components/sections/CtaBanner.astro';
 import Icon from '@/components/ui/Icon.astro';
 import { getPageCopy } from '@/services/wordpress';
 import { isRateLimited } from '@/lib/rate-limit';
+import { recordSiteEnquiry } from '@/lib/site-enquiries';
 
 const copy = await getPageCopy();
 const sites = copy.sites;
@@ -61,6 +62,10 @@ if (Astro.request.method === 'POST') {
     if (!reason) fieldErrors.reason = 'Let us know why you’re browsing.';
 
     if (Object.keys(fieldErrors).length === 0) {
+      // Keep what they told us. WordPress owns the record; this never blocks
+      // the visitor - see src/lib/site-enquiries.ts.
+      await recordSiteEnquiry({ name, email, reason });
+
       Astro.cookies.set(COOKIE_NAME, '1', {
         path: '/',
         httpOnly: true,
