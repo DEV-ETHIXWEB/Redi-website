@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       REDI Site Enquiries
  * Description:       Keeps every name, email and reason entered on the Sites page. Each submission is saved under Site Enquiries and can be exported to CSV. Email alerts are off until an address is set.
- * Version:           1.0.0
+ * Version:           1.1.0
  * Author:            Ethixweb
  * Requires at least: 6.0
  * Requires PHP:      7.4
@@ -23,7 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * WordPress already stores records, lists them in an admin screen, searches
  * them and sends mail, so each submission is kept as a post of its own type.
  * Nothing here is public: the type is not queryable from the front end and
- * only an administrator can read the list.
+ * only somebody signed in to WordPress as an editor can read it.
  */
 
 const REDI_ENQUIRY_POST_TYPE = 'redi_site_enquiry';
@@ -56,6 +56,8 @@ add_action(
 				'capabilities'    => array(
 					// Nobody types an enquiry by hand: they arrive from the website.
 					'create_posts' => 'do_not_allow',
+					// These are people's details, so authors and contributors do not see them.
+					'edit_posts'   => 'edit_others_posts',
 				),
 				'map_meta_cap'    => true,
 				'has_archive'     => false,
@@ -71,39 +73,23 @@ add_action(
  * ---------------------------------------------------------------------- */
 
 /**
- * Counts submissions per IP in a transient.
+ * Counts submissions per calling address in a transient.
  *
- * The endpoint is public by necessity - the form it serves is public - so it
- * is capped to keep a script from filling the list. Returns true when the
- * caller is over the limit.
+ * The caller is normally the website's own server, not the visitor, so every
+ * visitor shares a handful of addresses. The cap is therefore high: it exists
+ * to stop a script flooding the list, and must never turn away real people.
+ * The per-visitor limit (5 a minute) is applied on the website itself.
  */
 function redi_enquiry_rate_limited() {
 	$ip  = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
 	$key = 'redi_enquiry_' . md5( $ip );
 
 	$hits = (int) get_transient( $key );
-	if ( $hits >= 20 ) {
+	if ( $hits >= 300 ) {
 		return true;
 	}
 	set_transient( $key, $hits + 1, HOUR_IN_SECONDS );
 	return false;
-}
-
-/**
- * An optional shared key.
- *
- * Set the `redi_enquiry_shared_key` option (and the same value as
- * SITE_ENQUIRY_KEY on the website) and the endpoint will only accept calls
- * carrying it in an X-REDI-Key header. Left unset - the normal case - the
- * endpoint is open and relies on the rate limit above, so the feature works
- * the moment the plugin is activated and needs nothing configured.
- */
-function redi_enquiry_key_ok( WP_REST_Request $request ) {
-	$expected = (string) get_option( 'redi_enquiry_shared_key', '' );
-	if ( '' === $expected ) {
-		return true;
-	}
-	return hash_equals( $expected, (string) $request->get_header( 'x-redi-key' ) );
 }
 
 add_action(
@@ -121,9 +107,6 @@ add_action(
 					'reason' => array( 'required' => true ),
 				),
 				'callback'            => function ( WP_REST_Request $request ) {
-					if ( ! redi_enquiry_key_ok( $request ) ) {
-						return new WP_Error( 'redi_enquiry_denied', 'Not allowed.', array( 'status' => 403 ) );
-					}
 					if ( redi_enquiry_rate_limited() ) {
 						return new WP_Error( 'redi_enquiry_rate', 'Too many submissions. Please try again later.', array( 'status' => 429 ) );
 					}
@@ -285,6 +268,17 @@ add_action(
 	}
 );
 
+/**
+ * Makes a visitor's text safe to open in a spreadsheet.
+ *
+ * Excel and Sheets run a cell that starts with one of these characters as a
+ * formula. The leading apostrophe makes it plain text.
+ */
+function redi_enquiry_csv_cell( $value ) {
+	$value = (string) $value;
+	return preg_match( '/^[=+\-@\t\r]/', $value ) ? "'" . $value : $value;
+}
+
 /** Streams every enquiry as a CSV, newest first. */
 add_action(
 	'admin_init',
@@ -292,7 +286,7 @@ add_action(
 		if ( ! isset( $_GET['redi_enquiry_export'] ) ) {
 			return;
 		}
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can( 'edit_others_posts' ) ) {
 			wp_die( 'You are not allowed to export enquiries.' );
 		}
 		check_admin_referer( 'redi_enquiry_export' );
@@ -318,9 +312,9 @@ add_action(
 				$out,
 				array(
 					get_the_date( 'Y-m-d H:i', $row ),
-					$row->post_title,
-					(string) get_post_meta( $row->ID, 'redi_enquiry_email', true ),
-					(string) get_post_meta( $row->ID, 'redi_enquiry_reason', true ),
+					redi_enquiry_csv_cell( $row->post_title ),
+					redi_enquiry_csv_cell( get_post_meta( $row->ID, 'redi_enquiry_email', true ) ),
+					redi_enquiry_csv_cell( get_post_meta( $row->ID, 'redi_enquiry_reason', true ) ),
 				)
 			);
 		}

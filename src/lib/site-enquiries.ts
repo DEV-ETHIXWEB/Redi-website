@@ -1,5 +1,10 @@
 import { WORDPRESS_API_URL } from 'astro:env/server';
 
+export type EnquiryResult = 'saved' | 'invalid' | 'failed';
+
+/** Long enough for a slow CMS, short enough that nobody is left waiting. */
+const TIMEOUT_MS = 8000;
+
 /**
  * Keeps what somebody types into the gate on /sites.
  *
@@ -19,8 +24,11 @@ export async function recordSiteEnquiry(fields: {
   name: string;
   email: string;
   reason: string;
-}): Promise<boolean> {
-  if (!WORDPRESS_API_URL) return false;
+}): Promise<EnquiryResult> {
+  if (!WORDPRESS_API_URL) {
+    console.error('[site-enquiry] WORDPRESS_API_URL is not set, so the enquiry was not saved');
+    return 'failed';
+  }
 
   const base = WORDPRESS_API_URL.replace(/\/+$/, '');
   try {
@@ -28,17 +36,20 @@ export async function recordSiteEnquiry(fields: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(fields),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
 
     if (!res.ok) {
       // No email address in the log line: these are server logs, not a store
       // of personal data.
       console.error(`[site-enquiry] WordPress answered ${res.status} when saving an enquiry`);
-      return false;
+      // 400 means WordPress would not accept the details (its email check is
+      // stricter than ours), which the visitor can correct.
+      return res.status === 400 ? 'invalid' : 'failed';
     }
-    return true;
+    return 'saved';
   } catch (error) {
     console.error('[site-enquiry] could not reach WordPress to save an enquiry', error);
-    return false;
+    return 'failed';
   }
 }

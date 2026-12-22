@@ -62,10 +62,13 @@ if (Astro.request.method === 'POST') {
     if (!reason) fieldErrors.reason = 'Let us know why you’re browsing.';
 
     if (Object.keys(fieldErrors).length === 0) {
-      // Keep what they told us. WordPress owns the record; this never blocks
-      // the visitor - see src/lib/site-enquiries.ts.
-      await recordSiteEnquiry({ name, email, reason });
+      // Keep what they told us. An outage never blocks the visitor; details
+      // WordPress will not accept come back as something they can correct.
+      const result = await recordSiteEnquiry({ name, email, reason });
+      if (result === 'invalid') fieldErrors.email = 'Enter a valid email.';
+    }
 
+    if (Object.keys(fieldErrors).length === 0) {
       Astro.cookies.set(COOKIE_NAME, '1', {
         path: '/',
         httpOnly: true,

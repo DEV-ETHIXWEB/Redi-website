@@ -1,5 +1,8 @@
 # Who has been through the Sites form
 
+The saved list starts on 22 December 2026. Anything entered before that was never
+stored and cannot be recovered. A visitor is asked once every 30 days per browser.
+
 Before the listings on [Sites](https://www.redisites.com/sites) open, a visitor
 gives a name, an email and a reason for browsing. Every one of those is kept.
 
@@ -10,8 +13,8 @@ In WordPress: **Site Enquiries**. Newest first, with the name, the email
 list downloads the lot for a spreadsheet or a CRM.
 
 Nothing is public. The records are not on the website, not in search results
-and not in the WordPress API; only someone signed in to WordPress can read
-them.
+and not in the WordPress API; only a WordPress editor or administrator can
+read them.
 
 ## Email alerts
 
@@ -24,8 +27,8 @@ list and the export carry on either way.
 
 The form on /sites posts to the website, which passes the three fields to
 WordPress (`POST /wp-json/ethixweb/v1/site-enquiry`, served by the **REDI Site
-Enquiries** plugin). The endpoint is capped at 20 submissions an hour per
-visitor so it cannot be flooded.
+Enquiries** plugin). The website allows each visitor 5
+attempts a minute, and WordPress has a much higher overall cap against floods.
 
 If WordPress is ever unreachable the visitor still gets into the listings and
 the failure is logged for the developers rather than shown as a broken form —
