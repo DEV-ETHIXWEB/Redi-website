@@ -6,6 +6,15 @@ allowBuilds:
   sharp: true
   '@tailwindcss/oxide': true
 
+minimumReleaseAgeExclude:
+  - '@astrojs/internal-helpers@0.14.1'
+  - '@astrojs/markdown-satteri@0.5.1'
+  - '@astrojs/node@11.2.2'
+  - '@astrojs/runtime@0.1.5'
+  - '@astrojs/vite-plugin-astro@0.1.8'
+  - astro@7.5.3
+  - '@astrojs/vercel@12.0.3'
+
 # sanitize-html@2.17.7 is CommonJS and require()s htmlparser2, which became
 # ESM-only in v12. Node 22.12+ allows require(ESM) locally, so this resolves
 # fine in dev and in a normal build. Vercel's serverless runtime does not, and
