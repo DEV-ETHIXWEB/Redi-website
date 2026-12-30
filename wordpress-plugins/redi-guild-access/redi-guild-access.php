@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       REDI Guild Access
- * Description:       Member accounts for the Site Selectors Guild portal. Visitors request access, an administrator approves them from Users, and WordPress emails them a link to set their password. Serves the two endpoints the website uses to register and sign people in.
- * Version:           1.1.0
+ * Description:       Member accounts for the Site Selectors Guild portal. An administrator adds each member from Users, and WordPress emails them a link to set their password. Serves the endpoint the website uses to sign people in.
+ * Version:           1.2.0
  * Author:            Ethixweb
  * Requires at least: 6.0
  * Requires PHP:      7.4
@@ -22,9 +22,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * The two roles
  * -------------
- * `guild_pending`  someone who asked for access. Has no capabilities at all
- *                  and is refused by the login endpoint below, so an
- *                  unapproved request cannot be used to sign in.
+ * `guild_pending`  no access: revoked, or asked while the website still had a
+ *                  request form (removed 2026-12-30). Has no capabilities and
+ *                  is refused by the login endpoint below.
  * `guild_member`   approved. Still has no wp-admin capabilities - these are
  *                  website visitors, not WordPress editors. The role exists
  *                  purely as the flag the login endpoint checks.
@@ -54,9 +54,8 @@ add_action( 'init', 'redi_guild_register_roles' );
 /**
  * Counts attempts per IP in a transient.
  *
- * The login endpoint is a password-guessing target the moment it exists, and
- * the request-access endpoint is a spam target. Both are public by necessity,
- * so both are capped. Transients are used rather than a table because they
+ * The login endpoint is a password-guessing target the moment it exists and is
+ * public by necessity, so it is capped. Transients are used rather than a table because they
  * expire on their own and this does not need to survive a cache flush.
  *
  * Returns true when the caller is over the limit.
@@ -74,74 +73,12 @@ function redi_guild_rate_limited( $bucket, $limit, $window ) {
 }
 
 /* -------------------------------------------------------------------------
- * The two endpoints the website calls
+ * The endpoint the website calls
  * ---------------------------------------------------------------------- */
 
 add_action(
 	'rest_api_init',
 	function () {
-
-		/**
-		 * Someone asks for access.
-		 *
-		 * Always answers the same way whether or not the address is already
-		 * registered. Telling an anonymous caller "that email already exists"
-		 * turns this into a way to test which addresses have accounts, and the
-		 * person filling the form gains nothing from knowing.
-		 */
-		register_rest_route(
-			'ethixweb/v1',
-			'/guild/request-access',
-			array(
-				'methods'             => 'POST',
-				'permission_callback' => '__return_true',
-				'args'                => array(
-					'name'  => array( 'required' => true ),
-					'email' => array( 'required' => true ),
-				),
-				'callback'            => function ( WP_REST_Request $request ) {
-					if ( redi_guild_rate_limited( 'request', 5, HOUR_IN_SECONDS ) ) {
-						return new WP_Error( 'redi_guild_rate', 'Too many requests. Please try again later.', array( 'status' => 429 ) );
-					}
-
-					$name  = sanitize_text_field( (string) $request->get_param( 'name' ) );
-					$email = sanitize_email( (string) $request->get_param( 'email' ) );
-
-					if ( '' === $name || ! is_email( $email ) ) {
-						return new WP_Error( 'redi_guild_invalid', 'Please enter your name and a valid email address.', array( 'status' => 400 ) );
-					}
-
-					// Already known: say nothing either way.
-					if ( email_exists( $email ) ) {
-						return rest_ensure_response( array( 'ok' => true ) );
-					}
-
-					$user_id = wp_insert_user(
-						array(
-							'user_login'   => $email,
-							'user_email'   => $email,
-							'display_name' => $name,
-							'first_name'   => $name,
-							// A long random password nobody is told. The account
-							// cannot be used until an administrator approves it,
-							// and the member sets their own password from the
-							// email WordPress sends at that point.
-							'user_pass'    => wp_generate_password( 32, true, true ),
-							'role'         => REDI_GUILD_PENDING,
-						)
-					);
-
-					if ( is_wp_error( $user_id ) ) {
-						return new WP_Error( 'redi_guild_failed', 'Could not submit your request. Please try again.', array( 'status' => 500 ) );
-					}
-
-					update_user_meta( $user_id, 'redi_guild_requested_at', current_time( 'mysql' ) );
-					redi_guild_notify_admin( $name, $email );
-
-					return rest_ensure_response( array( 'ok' => true ) );
-				},
-			)
-		);
 
 		/**
 		 * A member signs in.
@@ -198,43 +135,6 @@ add_action(
 		);
 	}
 );
-
-/**
- * Where the "someone wants access" email goes.
- *
- * Nicki by name, at the client's request (2026-12-16), rather than whoever
- * happens to be WordPress's administrator address - the person who approves
- * members and the person who gets WordPress's own admin mail are not the same
- * job, and tying them together means an unrelated settings change silently
- * redirects the approvals.
- *
- * To change it without touching this file, set the `redi_guild_notify_email`
- * option in WordPress, or add a filter on the same name. An address that does
- * not validate is ignored and the site administrator gets the mail instead, so
- * a typo delays an approval rather than losing the request.
- */
-function redi_guild_notify_address() {
-	$configured = get_option( 'redi_guild_notify_email', 'Nicki@REDISites.com' );
-
-	/** Filter: redi_guild_notify_email - who receives new access requests. */
-	$address = apply_filters( 'redi_guild_notify_email', $configured );
-
-	return is_email( $address ) ? $address : get_option( 'admin_email' );
-}
-
-/** Tells whoever approves members that somebody is waiting, so requests are not missed. */
-function redi_guild_notify_admin( $name, $email ) {
-	$to      = redi_guild_notify_address();
-	$subject = 'REDI Sites: someone has requested Guild portal access';
-	$body    = sprintf(
-		"%s (%s) has requested access to the Site Selectors Guild portal.\n\n"
-		. "Approve them here, then WordPress emails them a link to set their own password:\n%s\n",
-		$name,
-		$email,
-		admin_url( 'users.php?role=' . REDI_GUILD_PENDING )
-	);
-	wp_mail( $to, $subject, $body );
-}
 
 /* -------------------------------------------------------------------------
  * Approving somebody

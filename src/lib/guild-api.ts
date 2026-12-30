@@ -5,10 +5,10 @@ import { WORDPRESS_API_URL } from 'astro:env/server';
  *
  * Nothing about members is stored on this site. WordPress holds the accounts,
  * hashes the passwords, sends the set-password email and provides the admin
- * screen where access is approved. These two calls are the whole interface.
+ * screen where members are added. The sign-in call is the whole interface.
  *
- * Both return a plain result rather than throwing, because every caller is a
- * form handler whose job is to render a message either way.
+ * It returns a plain result rather than throwing, because the caller is a form
+ * handler whose job is to render a message either way.
  */
 
 export type GuildResult<T> = { ok: true; data: T } | { ok: false; message: string };
@@ -55,11 +55,6 @@ async function post<T>(path: string, body: Record<string, string>): Promise<Guil
   } catch {
     return { ok: false, message: GENERIC_FAILURE };
   }
-}
-
-/** Records a request for access. Resolves the same way whether or not the address is known. */
-export function requestGuildAccess(name: string, email: string) {
-  return post<{ ok: boolean }>('/wp-json/ethixweb/v1/guild/request-access', { name, email });
 }
 
 /** Verifies a member's credentials. Only an approved member succeeds. */

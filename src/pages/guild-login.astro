@@ -9,18 +9,17 @@ import {
   GUILD_COOKIE_NAME,
   GUILD_SESSION_MAX_AGE,
 } from '@/lib/guild-session';
-import { authenticateGuildMember, requestGuildAccess } from '@/lib/guild-api';
+import { authenticateGuildMember } from '@/lib/guild-api';
 import { isRateLimited } from '@/lib/rate-limit';
 
 export const prerender = false;
 
 /**
- * Sign-in for Site Selectors Guild members, and the place to ask for access.
+ * Sign-in for Site Selectors Guild members.
  *
- * Deliberately separate from /register, which is for site owners putting a
- * property through the designation programme. These are two unrelated
- * audiences and the client was explicit that requesting Guild access must not
- * drop someone into the property registration flow.
+ * Sign-in only: the client removed the request-access form (2026-12-30), so
+ * members are added in WordPress by an administrator. Separate from /register,
+ * which is for site owners putting a property through the programme.
  *
  * No account exists on this site. WordPress holds the members, checks the
  * password and emails the set-password link; all that is kept here is a
@@ -59,10 +58,6 @@ const lostPasswordUrl = WORDPRESS_API_URL
   : null;
 
 let loginError: string | null = null;
-let requestError: string | null = null;
-let requestSent = false;
-/** Keeps the disclosure open after a failed request, so the error is visible. */
-let showRequestForm = Astro.url.searchParams.get('request') === '1';
 
 if (loginEnabled && Astro.request.method === 'POST') {
   // CSRF: a cross-site form POST always carries an Origin a browser sets and
@@ -72,53 +67,30 @@ if (loginEnabled && Astro.request.method === 'POST') {
   const limited = isRateLimited(Astro.clientAddress ?? 'unknown');
 
   if (crossOrigin || limited) {
-    const message = crossOrigin
+    loginError = crossOrigin
       ? 'Request could not be verified. Please try again.'
       : 'Too many attempts. Please wait a minute and try again.';
-    loginError = message;
-    requestError = message;
-    showRequestForm = true;
   } else {
     const form = await Astro.request.formData();
-    const intent = String(form.get('intent') ?? 'login');
+    const email = String(form.get('email') ?? '').trim();
+    const password = String(form.get('password') ?? '');
+    const result = await authenticateGuildMember(email, password);
 
-    if (intent === 'request') {
-      showRequestForm = true;
-      const name = String(form.get('name') ?? '').trim();
-      const email = String(form.get('email') ?? '').trim();
-
-      if (!name || !email) {
-        requestError = 'Please enter your name and email address.';
-      } else {
-        const result = await requestGuildAccess(name, email);
-        if (result.ok) {
-          requestSent = true;
-          showRequestForm = false;
-        } else {
-          requestError = result.message;
-        }
-      }
-    } else {
-      const email = String(form.get('email') ?? '').trim();
-      const password = String(form.get('password') ?? '');
-      const result = await authenticateGuildMember(email, password);
-
-      if (result.ok) {
-        Astro.cookies.set(
-          GUILD_COOKIE_NAME,
-          createGuildSession({ email: result.data.email, name: result.data.name }, secret!),
-          {
-            path: '/',
-            httpOnly: true,
-            secure: import.meta.env.PROD,
-            sameSite: 'lax',
-            maxAge: GUILD_SESSION_MAX_AGE,
-          },
-        );
-        return Astro.redirect('/site-selectors-guild');
-      }
-      loginError = result.message;
+    if (result.ok) {
+      Astro.cookies.set(
+        GUILD_COOKIE_NAME,
+        createGuildSession({ email: result.data.email, name: result.data.name }, secret!),
+        {
+          path: '/',
+          httpOnly: true,
+          secure: import.meta.env.PROD,
+          sameSite: 'lax',
+          maxAge: GUILD_SESSION_MAX_AGE,
+        },
+      );
+      return Astro.redirect('/site-selectors-guild');
     }
+    loginError = result.message;
   }
 }
 ---
@@ -175,7 +147,6 @@ if (loginEnabled && Astro.request.method === 'POST') {
                   redirects, both of which need a real navigation rather than
                   the ClientRouter's fetch. Same as /members. */}
               <form method="POST" class="mt-6 space-y-4" data-astro-reload>
-                <input type="hidden" name="intent" value="login" />
                 <div>
                   <label
                     for="guild-email"
@@ -230,77 +201,6 @@ if (loginEnabled && Astro.request.method === 'POST') {
                   Sign In
                 </button>
               </form>
-
-              <hr class="border-steel-200 my-7" />
-
-              {requestSent ? (
-                <p
-                  class="rounded-lg bg-green-50 p-4 text-sm leading-relaxed text-green-900"
-                  role="status"
-                >
-                  Thank you. Your request has been sent to the REDI Sites team. Once it is approved
-                  you will receive an email with a link to set your password.
-                </p>
-              ) : (
-                /* A disclosure rather than a link to /register: the client
-                   asked that requesting access opens a form here and does not
-                   send people into the property registration flow. <details>
-                   needs no JavaScript and is keyboard accessible. */
-                <details open={showRequestForm} class="group">
-                  <summary class="font-heading text-navy-950 cursor-pointer list-none text-center text-sm font-semibold tracking-wide uppercase hover:text-cyan-600">
-                    Not a member yet? Request access
-                  </summary>
-                  <form method="POST" class="mt-5 space-y-4" data-astro-reload>
-                    <input type="hidden" name="intent" value="request" />
-                    <div>
-                      <label
-                        for="guild-request-name"
-                        class="font-heading text-ink-700 mb-1.5 block text-xs font-semibold tracking-wide uppercase"
-                      >
-                        Full Name
-                      </label>
-                      <input
-                        id="guild-request-name"
-                        name="name"
-                        type="text"
-                        autocomplete="name"
-                        required
-                        class="border-steel-300 w-full rounded-lg border bg-white px-4 py-2.5 text-base outline-none focus:border-cyan-500 focus:ring-[3px] focus:ring-cyan-400/30"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        for="guild-request-email"
-                        class="font-heading text-ink-700 mb-1.5 block text-xs font-semibold tracking-wide uppercase"
-                      >
-                        Email
-                      </label>
-                      <input
-                        id="guild-request-email"
-                        name="email"
-                        type="email"
-                        autocomplete="email"
-                        required
-                        class="border-steel-300 w-full rounded-lg border bg-white px-4 py-2.5 text-base outline-none focus:border-cyan-500 focus:ring-[3px] focus:ring-cyan-400/30"
-                      />
-                    </div>
-                    {requestError && (
-                      <p class="text-sm font-medium text-red-600" role="alert">
-                        {requestError}
-                      </p>
-                    )}
-                    <button
-                      type="submit"
-                      class="border-navy-950 text-navy-950 font-heading hover:bg-navy-950 w-full rounded-md border-2 px-6 py-3 text-sm font-semibold tracking-wide uppercase transition-colors hover:text-white"
-                    >
-                      Request Access
-                    </button>
-                    <p class="text-ink-500 text-center text-xs leading-relaxed">
-                      Requests are reviewed by the REDI Sites team before access is granted.
-                    </p>
-                  </form>
-                </details>
-              )}
             </>
           )
         }
